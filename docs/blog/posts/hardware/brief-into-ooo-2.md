@@ -209,7 +209,7 @@ LSU 是很重要的一个执行单元，负责 Load/Store/Atomic 等指令的实
 		- 全局预测器：内置 2-bit 饱和计数器，当局部预测器连续 64 次预测正确时，饱和计数器加一；当预测为无依赖，但实际有依赖时，饱和计数器减一
 		- 如何给出预测：全局预测器的饱和计数器等于零的时候，覆盖局部预测器的结果，强制预测为有依赖；否则使用局部预测器的结果
 	- [Gracemont](./intel-gracemont.md)：
-		- 26 路全相连，使用 Load PC 的低 16 位作为 tag 匹配，每项是 2-bit 饱和计数器
+		- 24 路全相连，使用 Load PC 的低 16 位作为 tag 匹配，每项是 2-bit 饱和计数器
 		- Load 未命中时，预测为无依赖，如果实际有依赖，则分配表项，计数器置零
 		- Load 命中时，预测有依赖；如果实际无依赖，则计数器加一，加到 3 的时候删除表项；如果实际有依赖，则计数器置零
 - ARM: 见 [Leaky MDU: ARM Memory Disambiguation Unit Uncovered and Vulnerabilities Exposed](https://dl.acm.org/doi/abs/10.1109/DAC56929.2023.10247985) 和 [SSBleed: Non-speculative Side-channel Attacks via Speculative Store Bypass on Armv9 CPUs](https://ieeexplore.ieee.org/document/11408465/)，ARM CPU 也维护了一个从 Load PC 到计数器的映射（全相联），根据计数器的值判断是否有依赖关系，不在表中的 Load PC 会被预测为无依赖
