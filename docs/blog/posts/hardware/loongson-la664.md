@@ -234,6 +234,8 @@ PHR 一共是 96x2=192 位，每个 taken branch 左移两位，然后异或进�
 - fadd/vfadd/xvfadd: 3
 - fmul/vfmul/xvfmul/fmadd/vfmadd/xvfmadd: 5
 
+详细数据见 [LoongPerf](https://jia.je/LoongPerf/table.html)。
+
 ### Scheduler
 
 官方信息：译码后的指令分别进入访存、定点、向量三个发射队列，每类 48 项。

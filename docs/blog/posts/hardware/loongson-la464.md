@@ -183,6 +183,8 @@ Chips and Cheese 测得的是 64 项，估计他们只测了 2 的幂次，看�
 
 Chips and Cheese 对 FMA 吞吐的分析有误：每周期确实可以执行两条 256b FMA。
 
+详细数据见 [LoongPerf](https://jia.je/LoongPerf/table.html)。
+
 ### Scheduler
 
 官方信息：发射队列分为访存、定点、向量三类，每类 **32** 项。
