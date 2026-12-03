@@ -60,6 +60,8 @@ plugins:
   - git-revision-date-localized:
       enabled: !ENV [DEPLOY, false]
       enable_creation_date: true
+  - git-authors:
+      enabled: !ENV [DEPLOY, false]
   - social:
       enabled: !ENV [DEPLOY, false]
       cards_layout_options:
