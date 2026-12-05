@@ -495,7 +495,7 @@ object FloatFmt {
 
 ### 第三版：给第二版增加 subnormal 支持
 
-刚才的两个版本，都只支持了 normal 的浮点数。接下来，第三版就要引入 subnormal 的支持。subnormal 的特点是，它的 exp 是固定的 eMin，也就是 1 - bias；然后它的尾数没有隐含的一，而是 `0.Man`。为了支持 subnormal，首先要检测输入是什么类型：
+前两个版本都只支持 normal 浮点数。第三版引入 subnormal 支持。subnormal 的特点是 exp 固定为 eMin，也就是 1 - bias，尾数没有隐含的一，而是 `0.Man`。为了支持 subnormal，首先要检测输入的类型：
 
 ```scala
   /** Classify a value from its (exponent, mantissa) fields.
@@ -516,9 +516,9 @@ object FloatFmt {
   }
 ```
 
-考虑到后面还要引入 zero/infinity/NaN 的支持，这里就顺带都检测了一下。有了这些检测以后，就可以知道哪些是 subnormal 了。
+考虑到后面还要支持 zero、infinity 和 NaN，这里就顺带把它们也检测了。有了这些检测，就能知道哪些输入是 subnormal。
 
-接下来，想想怎么处理 subnormal：在已有的代码里，都是按有隐含 1 的 normal 来处理的，1 在最高位，这样后面判断进位的时候，只有两种可能写。如果直接让一个 normal 去乘以 subnormal，那么后面去找最高位的 1 就有很多种可能了。这里给一个简单的做法：把 subnormal 转回 `1.xxx` 的格式，做法是，找到最高的 1 的位置，左移和 normal 进行对齐，同时调整指数。需要注意的是，此时指数的范围可能会超过 eBits 位数能表示的范围，此时需要多加一位来表示。
+接下来，想想怎么处理 subnormal。已有的代码都是按带隐含 1 的 normal 处理的，1 在最高位，这样后面判断是否进位时只有两种可能。如果直接让 normal 乘 subnormal，那么乘积里最高位的 1 可能出现在很多位置。这里给一个简单的做法：把 subnormal 转成 `1.xxx` 的形式，也就是找到最高的 1，把它左移对齐到最高位，同时调整指数。需要注意的是，这样得到的指数可能超出 eBits 位能表示的范围，需要多加一位来表示。
 
 改写第二版的 step1 代码：
 
@@ -566,7 +566,7 @@ object FloatFmt {
         }
 
         // Normalize the mantissa and adjust the exponent.
-        // resMan: mBits; resExp: SInt(eBits + 1), range
+        // resMan: mBits + 1; resExp: SInt(eBits + 1), range
         // [eMin - mBits, eMax] (fp32: 9 bits, [-149, 127]).
         val resMan = (man << manLeftShift)(fmt.mBits, 0)
         // The smallest fp32 subnormal is 1 - bias - mBits = -149, which fits
@@ -596,7 +596,7 @@ object FloatFmt {
   }
 ```
 
-同理，step2 和 step3 里指数的位宽也要进一步加到 eBits+1，以容纳更大范围的指数之和：
+同理，step2 和 step3 里指数的位宽也要相应加宽到 eBits+2，以容纳更大范围的指数之和：
 
 ```scala
   val step2 = prefix("step2") {
@@ -658,14 +658,14 @@ object FloatFmt {
   }
 ```
 
-接下来，来到比较复杂的一部分逻辑：输入的 subnormal，已经转成 exp 范围更大的 normal 去参与计算，但是，最终的结果可能超出 exp 可以表示的范围，此时还得转回 subnormal 或者 zero。此时，就得分两种情况：
+接下来是比较复杂的一部分：输入的 subnormal 已经被规格化成 exp 范围更大的 normal 参与计算，但最终的结果可能落到 normal 范围以下，这时还要转成 subnormal 或者 zero。这里分两种情况：
 
-1. 第一种情况，exp 小于 eMin（即 1 - bias），此时无法再用 normal 表示，必须转成 subnormal，那么要做的事情是，计算 eMin 减去乘积的指数，也就是尾数要往右移多少位，才能让 exp 等于 eMin，此时需要更新 round 和 sticky bit，因为有更多尾数被移了出去：round bit 是对应新的 1/2，而 sticky bit 是在上一轮的基础上，再把这一部分被舍去的位（也包括之前的 round bit）都或（OR）起来
+1. 第一种情况，exp 小于 eMin（即 1 - bias）：此时结果无法再用 normal 表示，必须转成 subnormal。要做的是，计算 eMin 与乘积指数之差，也就是尾数需要右移多少位才能把指数降到 eMin；右移后会多舍去一些尾数，因此要更新 round bit 和 sticky bit：新的 round bit 对应新的 1/2，新的 sticky bit 则是在上一轮的基础上，把这次被舍去的位（包括之前的 round bit）都或（OR）起来
 2. 第二种情况，exp 大于或等于 eMin，此时可以继续用 normal 表示
 
-这里已经体现出了 round bit 和 sticky bit 的好处了：可以直接在之前计算出来的 round bit 和 sticky bit 的基础上，计算出新的。假如说，把各种情况都考虑上，把各种情况被舍去的尾数都存下来，这个位数可能很多：比如输入的两个数都很小，exp 在规格化后都只有 1 - bias - mBits，那么乘积的 exp 只有 `2 - 2 * bias - 2 * mBits`，为了把指数恢复到 `1 - bias`，需要右移 `2 * mBits + bias - 1` 位，所以被舍去的尾数可能会很长。与其全都存下来再或（OR），不如在舍去的同时就把会被舍去的位都或（OR）起来。
+这就体现出 round bit 和 sticky bit 的好处了：可以直接在之前算出的 round bit 和 sticky bit 基础上推出新的值。假如把所有情况都考虑进去，把每一步被舍去的尾数都存下来，需要的位数可能很多：比如两个输入数都很小，规格化后的 exp 都只有 `1 - bias - mBits`，那么乘积的 exp 只有 `2 - 2 * bias - 2 * mBits`；要把它恢复到 `1 - bias`，需要右移 `2 * mBits + bias - 1` 位，被舍去的尾数会非常长。与其全部存下来再或（OR），不如在右移的同时就把被舍去的位或（OR）起来。
 
-那么，这就是第三版设计的第四步：
+这就是第三版设计的第四步：
 
 ```scala
   val step4 = prefix("step4") {
@@ -725,7 +725,7 @@ object FloatFmt {
   }
 ```
 
-第五步，就是用新计算出来的 round bit，sticky bit 和 lsb 来计算 rounding：
+第五步，用新算出的 round bit、sticky bit 和 lsb 来计算 rounding：
 
 ```scala
   val step5 = prefix("step5") {
@@ -744,13 +744,13 @@ object FloatFmt {
   }
 ```
 
-最后的第六步和之前一样，尾数加一，然后调整指数；在前面的第四步里，对于 subnormal 数，它的 exp 会被设为 `0 - bias`，那么当它最后写回去的时候，加上 bias 正好就是 0，正好就是 subnormal 的 exp 表示，而如果尾数加一时，恰好把它从 subnormal 加回了 normal，那么它的 exp 加一后，正好就是 eMin，这样就不需要额外的处理了：
+第六步和之前一样：尾数加一，然后调整指数。前面第四步里，subnormal 的 exp 会被设为 `0 - bias`，最后写回时加上 bias 正好是 0，也就是 subnormal 的指数表示；如果尾数加一恰好把它从 subnormal 加成了 normal，那么 exp 加一后正好是 eMin，不需要额外处理：
 
 ```
-  0.1111111 x exp(2, eMin)
-+ 0.0000001 x exp(2, eMin)
---------------------------
-  1.0000000 x exp(2, eMin)
+  0.1111111 x 2^eMin
++ 0.0000001 x 2^eMin
+--------------------
+  1.0000000 x 2^eMin
 ```
 
 第六步的代码：
@@ -807,7 +807,7 @@ object FloatFmt {
   }
 ```
 
-至此，浮点乘法单元的主要逻辑已经完成：支持 normal/subnormal 的输入和输出，支持五种 rounding mode。
+至此，浮点乘法单元的主要逻辑已经完成：支持 normal/subnormal 的输入和输出，以及全部五种 rounding mode。
 
 ## 参考
 
