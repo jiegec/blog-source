@@ -280,29 +280,29 @@ object FloatFmt {
 
 ### 第二版：给第一版增加 rounding mode 支持
 
-接下来，来到第二版浮点运算单元，在第一版的基础上，增加 rounding mode 的支持。
+接下来进入第二版：在第一版的基础上，增加 rounding mode 支持。
 
-前面提到，为了实现 rounding，需要判断被舍去的部分，是等于零，小于 1/2，还是恰好等于 1/2，还是在 1/2 和 1 之间。对此，一个简单的做法是，直接把被舍去的部分和对应 0 或 1/2 的值进行比较。以上面的 bf16 的 Case 1 为例，舍去的部分是 7 位的 `ccccccc`，那么比较的时候就是：
+前面提到，为了实现 rounding，需要判断被舍去的部分等于零、小于 1/2、恰好等于 1/2，还是大于 1/2（在 1/2 和 1 之间）。一个简单的做法是，直接拿被舍去的部分和 0、1/2 对应的值做比较。以上面 bf16 的 Case 1 为例，被舍去的是 7 位 `ccccccc`，比较的结果就是：
 
 - 等于零：`ccccccc == 0b0000000`
 - 小于 1/2：`ccccccc < 0b1000000`
 - 恰好等于 1/2：`ccccccc == 0b1000000`
 - 在 1/2 到 1 之间：`ccccccc > 0b1000000`
 
-这样做当然可行，但其实，有一个更巧妙的做法，在后面的版本会逐渐看到这个做法的好处。具体地，定义 round bit 就是被舍去里的最高位，也就是对应 1/2；定义 sticky bit 是被舍去的其余位，也就是对应 1/4、1/8 等等这些位全部或（OR）起来。在这定义一下，重新审视上面的几个判断条件，就可以简化为：
+这样做当然可行，但有一个更巧妙的做法，后面会逐渐看到它的好处。具体来说，定义 round bit 为被舍去部分的最高位（对应 1/2），定义 sticky bit 为其余被舍去位的按位或（对应 1/4、1/8 等）。重新审视上面的几个判断条件，就可以简化为：
 
-- 等于零：`ccccccc == 0b0000000`，等价于 `!roundBit && !stickyBit`，即最高位和其余的位都是 0
+- 等于零：`ccccccc == 0b0000000`，等价于 `!roundBit && !stickyBit`，即最高位和其余位都是 0
 - 小于 1/2：`ccccccc < 0b1000000`，等价于 `!roundBit`，即最高位是 0
-- 恰好等于 1/2：`ccccccc == 0b1000000`，等价于 `roundBit && !stickyBit`，即最高位是 1，且其余的位都是 0
-- 在 1/2 到 1 之间：`ccccccc > 0b1000000`，等价于 `roundBit && stickyBit`，即最高位是 1，且其余的位至少有一个 1
+- 恰好等于 1/2：`ccccccc == 0b1000000`，等价于 `roundBit && !stickyBit`，即最高位是 1，且其余位都是 0
+- 在 1/2 到 1 之间：`ccccccc > 0b1000000`，等价于 `roundBit && stickyBit`，即最高位是 1，且其余位至少有一个 1
 
-有了 round bit 和 sticky bit，再结合尾数的最低位 lsb 和符号位 sign，就可以给出各条件和各 rounding mode 下，如何计算尾数是否要加一了：
+有了 round bit 和 sticky bit，再结合尾数的最低位 lsb 和符号位 sign，就可以给出各种 rounding mode 下尾数是否要加一的判断：
 
-1. round toward negative：如果 sign 是 1，即负数，在尾数不等于零的时候加一；如果 sign 是 0，即正数，那尾数就不变；结合起来，那就是 `signBit && (roundBit || stickyBit)`
-2. round toward posivie：如果 sign 是 0，即正数，在尾数不等于零的时候加一；如果 sign 是 1，即负数，那尾数就不变；结合起来，那就是 `!signBit && (roundBit || stickyBit)`
-3. round toward zero：尾数不变，`false`
+1. round toward negative：如果 sign 是 1（负数），在被舍去的部分非零时加一；如果 sign 是 0（正数），尾数不变；合起来就是 `signBit && (roundBit || stickyBit)`
+2. round toward positive：如果 sign 是 0（正数），在被舍去的部分非零时加一；如果 sign 是 1（负数），尾数不变；合起来就是 `!signBit && (roundBit || stickyBit)`
+3. round toward zero：尾数不变，即 `false`
 4. round to nearest, ties to away：如果小于 1/2，尾数不变；如果大于或等于 1/2，尾数加一；合起来就是 `roundBit`
-5. round to nearest, ties to even：如果小于 1/2，尾数不变；如果等于 1/2，在 lsb 是 1 的时候，尾数加一；如果大于 1/2，尾数加一；合起来，就是 `roundBit && (!stickyBit && lsb) || stickyBit`
+5. round to nearest, ties to even：如果小于 1/2，尾数不变；如果等于 1/2，在 lsb 是 1 时加一；如果大于 1/2，尾数加一；合起来就是 `roundBit && (stickyBit || lsb)`
 
 封装一下，就得到了下面的代码：
 
@@ -378,7 +378,7 @@ object FloatFmt {
   }
 ```
 
-有了这个封装以后，就可以着手开始改造第一版浮点乘法单元了。首先是第三步，原有的第三步只是根据最高位的位置，截取出了正确的尾数部分；现在，还需要计算舍去部分的 round bit 和 sticky bit：
+有了这个函数之后，就可以改造第一版浮点乘法单元了。先看第三步：原有的第三步只根据进位情况截取结果尾数；现在还需要计算被舍去部分的 round bit 和 sticky bit：
 
 ```scala
   val step3 = prefix("step3") {
@@ -419,7 +419,7 @@ object FloatFmt {
   }
 ```
 
-接着，新增一个第四步，用上面实现的 rounding logic 函数，判断尾数是否需要加一：
+接着新增第四步：用上面实现的 rounding logic 函数，判断尾数是否需要加一：
 
 ```scala
   val step4 = prefix("step4") {
@@ -438,7 +438,7 @@ object FloatFmt {
   }
 ```
 
-最后一步，就需要给尾数加一。这时候问题来了，尾数加一后，最高位的 1 的位置是不是也可能发生变化，比如：
+最后一步给尾数加一。但这里有个问题：加一后可能向整数部分进位，比如：
 
 ```
   1.1111111
@@ -447,7 +447,7 @@ object FloatFmt {
  10.0000000
 ```
 
-在这种情况下，就需要给 exp 再加一个 1。最终的第五步：
+发生进位时，指数还需要再加一。最终的第五步：
 
 ```scala
   val step5 = prefix("step5") {
@@ -491,7 +491,7 @@ object FloatFmt {
   }
 ```
 
-这样，就完成了第二版的实现，在第一版的基础上，支持了五种 rounding mode。
+这样，第二版就完成了：在第一版的基础上，支持了全部五种 rounding mode。
 
 ## 参考
 
