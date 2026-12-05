@@ -102,13 +102,13 @@ c.ccccccccccccccc x 2^(expA+B+1)
 - round toward zero：最简单的模式，直接把多余的位截掉，不需要看被舍去的部分是多少
 - round toward positive/negative：这两种比较简单，只需要看被舍去的部分是否为零。以 round toward positive 为例：如果被舍去的部分全为零，说明结果精确，尾数不变；如果非零，说明结果介于两个相邻浮点数之间，此时要根据结果的符号位决定尾数是否加一，即正数加一，负数不变
 - round to nearest, ties to even/away：这两种最复杂，需要区分三种情况：
-    - 比 0.5 小：以 Case 1 被舍去的 7 位 `ccccccc` 为例，就是要小于 `0b1000000`，此时尾数不变
-    - 比 0.5 大：以 Case 1 被舍去的 7 位 `ccccccc` 为例，就是要大于 `0b1000000`，此时尾数加一
-    - 刚好等于 0.5：以 Case 1 被舍去的 7 位 `ccccccc` 为例，就是要恰好等于 `0b1000000`；此时舍入到 even（让 `^` 指向的那一位变成 0）或 away（尾数加一）
+    - 比 1/2 小：以 Case 1 被舍去的 7 位 `ccccccc` 为例，就是要小于 `0b1000000`，此时尾数不变
+    - 比 1/2 大：以 Case 1 被舍去的 7 位 `ccccccc` 为例，就是要大于 `0b1000000`，此时尾数加一
+    - 刚好等于 1/2：以 Case 1 被舍去的 7 位 `ccccccc` 为例，就是要恰好等于 `0b1000000`；此时舍入到 even（让 `^` 指向的那一位变成 0）或 away（尾数加一）
 
-所以核心是：先看被舍去部分的最高位，判断它小于还是大于等于 0.5；再看其余位是否全为零，从而判断是否恰好等于 0.5。两个 Case 被舍去的部分不同，需要判断的位也就不同。
+所以核心是：先看被舍去部分的最高位，判断它小于还是大于等于 1/2；再看其余位是否全为零，从而判断是否恰好等于 1/2。两个 Case 被舍去的部分不同，需要判断的位也就不同。
 
-### 第一版
+### 第一版：仅支持 normal 浮点和 round toward zero
 
 接下来用 Chisel 语言编写第一版浮点乘法单元。这一版非常简单：只接受 normal 范围的输入，假设结果仍在 normal 范围内，只实现 round toward zero 模式，也不计算 flags。要做的事情是：
 
@@ -277,6 +277,221 @@ object FloatFmt {
 ```
 
 这样，第一版浮点乘法单元就完成了。
+
+### 第二版：给第一版增加 rounding mode 支持
+
+接下来，来到第二版浮点运算单元，在第一版的基础上，增加 rounding mode 的支持。
+
+前面提到，为了实现 rounding，需要判断被舍去的部分，是等于零，小于 1/2，还是恰好等于 1/2，还是在 1/2 和 1 之间。对此，一个简单的做法是，直接把被舍去的部分和对应 0 或 1/2 的值进行比较。以上面的 bf16 的 Case 1 为例，舍去的部分是 7 位的 `ccccccc`，那么比较的时候就是：
+
+- 等于零：`ccccccc == 0b0000000`
+- 小于 1/2：`ccccccc < 0b1000000`
+- 恰好等于 1/2：`ccccccc == 0b1000000`
+- 在 1/2 到 1 之间：`ccccccc > 0b1000000`
+
+这样做当然可行，但其实，有一个更巧妙的做法，在后面的版本会逐渐看到这个做法的好处。具体地，定义 round bit 就是被舍去里的最高位，也就是对应 1/2；定义 sticky bit 是被舍去的其余位，也就是对应 1/4、1/8 等等这些位全部或（OR）起来。在这定义一下，重新审视上面的几个判断条件，就可以简化为：
+
+- 等于零：`ccccccc == 0b0000000`，等价于 `!roundBit && !stickyBit`，即最高位和其余的位都是 0
+- 小于 1/2：`ccccccc < 0b1000000`，等价于 `!roundBit`，即最高位是 0
+- 恰好等于 1/2：`ccccccc == 0b1000000`，等价于 `roundBit && !stickyBit`，即最高位是 1，且其余的位都是 0
+- 在 1/2 到 1 之间：`ccccccc > 0b1000000`，等价于 `roundBit && stickyBit`，即最高位是 1，且其余的位至少有一个 1
+
+有了 round bit 和 sticky bit，再结合尾数的最低位 lsb 和符号位 sign，就可以给出各条件和各 rounding mode 下，如何计算尾数是否要加一了：
+
+1. round toward negative：如果 sign 是 1，即负数，在尾数不等于零的时候加一；如果 sign 是 0，即正数，那尾数就不变；结合起来，那就是 `signBit && (roundBit || stickyBit)`
+2. round toward posivie：如果 sign 是 0，即正数，在尾数不等于零的时候加一；如果 sign 是 1，即负数，那尾数就不变；结合起来，那就是 `!signBit && (roundBit || stickyBit)`
+3. round toward zero：尾数不变，`false`
+4. round to nearest, ties to away：如果小于 1/2，尾数不变；如果大于或等于 1/2，尾数加一；合起来就是 `roundBit`
+5. round to nearest, ties to even：如果小于 1/2，尾数不变；如果等于 1/2，在 lsb 是 1 的时候，尾数加一；如果大于 1/2，尾数加一；合起来，就是 `roundBit && (!stickyBit && lsb) || stickyBit`
+
+封装一下，就得到了下面的代码：
+
+```scala
+  /** Decide whether to add one to the truncated mantissa.
+    *
+    * `roundBit` is the first discarded bit (1/2 LSB), `stickyBit` is the OR of
+    * the remaining discarded bits, and `lsb` is the LSB of the truncated
+    * mantissa. RNE uses all three; RNA ignores `lsb` and rounds a tie away from
+    * zero; the directed modes only need sign, round, and sticky.
+    */
+  def roundingLogic(
+      roundingMode: RoundingMode.Type,
+      sign: UInt,
+      roundBit: Bool,
+      stickyBit: Bool,
+      lsb: Bool
+  ): Bool = {
+    assert(sign.getWidth == 1)
+    // Categorize the dropped remainder once for all rounding modes.
+    // Discarded bits are non-zero.
+    val nonZero = roundBit || stickyBit
+    // Exactly 1/2 LSB.
+    val exactHalf = roundBit && !stickyBit
+    // Below 1/2 LSB.
+    val lessThanHalf = !roundBit
+
+    val increment = Wire(Bool())
+    when(roundingMode === RoundingMode.RDN) {
+      // Toward negative infinity.
+      when(sign(0)) {
+        // Negative result: increment if any dropped bit is set.
+        increment := nonZero
+      }.otherwise {
+        // Positive result: truncate.
+        increment := false.B
+      }
+    }.elsewhen(roundingMode === RoundingMode.RUP) {
+      // Toward positive infinity.
+      when(sign(0)) {
+        // Negative result: truncate.
+        increment := false.B
+      }.otherwise {
+        // Positive result: increment if any dropped bit is set.
+        increment := nonZero
+      }
+    }.elsewhen(roundingMode === RoundingMode.RTZ) {
+      // Toward zero: always truncate.
+      increment := false.B
+    }.elsewhen(roundingMode === RoundingMode.RNA) {
+      // Round to nearest, ties away from zero.
+      when(lessThanHalf) {
+        // Below half: truncate.
+        increment := false.B
+      }.otherwise {
+        // Exact half or above: increment.
+        increment := true.B
+      }
+    }.otherwise {
+      // Round to nearest, ties to even.
+      when(lessThanHalf) {
+        // Below half: truncate.
+        increment := false.B
+      }.elsewhen(exactHalf) {
+        // Exactly half: increment only when the kept LSB is odd.
+        increment := lsb
+      }.otherwise {
+        // Above half: increment.
+        increment := true.B
+      }
+    }
+    increment
+  }
+```
+
+有了这个封装以后，就可以着手开始改造第一版浮点乘法单元了。首先是第三步，原有的第三步只是根据最高位的位置，截取出了正确的尾数部分；现在，还需要计算舍去部分的 round bit 和 sticky bit：
+
+```scala
+  val step3 = prefix("step3") {
+    new {
+      // Normalize the product into [1, 2) and extract the result mantissa
+      // and RS bits.  carry = mul[2*mBits + 1] is set when the product is in
+      // [2, 4).
+      val carry = step2.mul(fmt.mBits * 2 + 1)
+      // resMan: mBits, without the implicit leading one.
+      val resMan = Wire(UInt(fmt.mBits.W))
+      // expMulAdj: SInt(eBits + 1); normal inputs use [2*eMin, 2*eMax+1].
+      val expMulAdj = Wire(SInt((fmt.eBits + 1).W))
+
+      // RS: roundBit is the first discarded bit (1/2 LSB); stickyBit is the
+      // OR of all remaining discarded bits.  This is sufficient for all five
+      // rounding modes.
+      // carry == 1: resMan = mul[2*mBits : mBits+1] (mBits bits),
+      //             round = mul[mBits], sticky = mul[mBits-1 : 0].orR.
+      // carry == 0: resMan = mul[2*mBits-1 : mBits] (mBits bits),
+      //             round = mul[mBits-1], sticky = mul[mBits-2 : 0].orR.
+      val roundBit = Wire(Bool())
+      val stickyBit = Wire(Bool())
+
+      when(carry) {
+        // Product in [2, 4): drop the leading one and keep the next mBits.
+        resMan := step2.mul(fmt.mBits * 2, fmt.mBits + 1)
+        roundBit := step2.mul(fmt.mBits)
+        stickyBit := step2.mul(fmt.mBits - 1, 0).orR
+        expMulAdj := step2.expMul + 1.S
+      }.otherwise {
+        // Product in [1, 2): keep the leading one and the next mBits.
+        resMan := step2.mul(fmt.mBits * 2 - 1, fmt.mBits)
+        roundBit := step2.mul(fmt.mBits - 1)
+        stickyBit := step2.mul(fmt.mBits - 2, 0).orR
+        expMulAdj := step2.expMul
+      }
+    }
+  }
+```
+
+接着，新增一个第四步，用上面实现的 rounding logic 函数，判断尾数是否需要加一：
+
+```scala
+  val step4 = prefix("step4") {
+    new {
+      // Decide whether to increment the truncated mantissa.  The increment can
+      // carry into the exponent; the bit shifted out during normalization is
+      // already included in the RS bits above.
+      val increment = FMul.roundingLogic(
+        io.roundingMode,
+        step1.resSign,
+        step3.roundBit,
+        step3.stickyBit,
+        step3.resMan(0)
+      )
+    }
+  }
+```
+
+最后一步，就需要给尾数加一。这时候问题来了，尾数加一后，最高位的 1 的位置是不是也可能发生变化，比如：
+
+```
+  1.1111111
++ 0.0000001
+-----------
+ 10.0000000
+```
+
+在这种情况下，就需要给 exp 再加一个 1。最终的第五步：
+
+```scala
+  val step5 = prefix("step5") {
+    new {
+      // Add the rounding increment; it may carry out of the mantissa
+      // (e.g. 11...11 + 1 = 10...00).  Use +& for the extra carry bit.
+      // resManAfterPlus: mBits + 1 bits; carryAfterPlus is bit mBits.
+      val resManAfterPlus =
+        Mux(
+          step4.increment,
+          step3.resMan +& 1.U,
+          step3.resMan
+        )
+      val carryAfterPlus = resManAfterPlus(fmt.mBits)
+
+      // On carry, increment the exponent and clear the mantissa.
+      val expMulAdjAfterPlus =
+        Mux(
+          carryAfterPlus,
+          step3.expMulAdj + 1.S,
+          step3.expMulAdj
+        )
+      val resManFinal =
+        Mux(carryAfterPlus, 0.U, resManAfterPlus(fmt.mBits - 1, 0))
+
+      // Add the bias and pack the result.
+      // resExp: SInt(eBits + 1); supported normal results are [1, 2*bias]
+      // (fp32: [1, 254]).  Keep the low eBits bits as the exponent field;
+      // out-of-range results (overflow) are ignored.
+      val resExp = expMulAdjAfterPlus + fmt.bias.S
+
+      io.res := fmt.compose(
+        step1.resSign,
+        resExp.asUInt(fmt.eBits - 1, 0),
+        resManFinal
+      )
+
+      // Not implemented.
+      io.flags := FloatFlags.zero
+    }
+  }
+```
+
+这样，就完成了第二版的实现，在第一版的基础上，支持了五种 rounding mode。
 
 ## 参考
 
