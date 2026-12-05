@@ -493,6 +493,322 @@ object FloatFmt {
 
 这样，第二版就完成了：在第一版的基础上，支持了全部五种 rounding mode。
 
+### 第三版：给第二版增加 subnormal 支持
+
+刚才的两个版本，都只支持了 normal 的浮点数。接下来，第三版就要引入 subnormal 的支持。subnormal 的特点是，它的 exp 是固定的 eMin，也就是 1 - bias；然后它的尾数没有隐含的一，而是 `0.Man`。为了支持 subnormal，首先要检测输入是什么类型：
+
+```scala
+  /** Classify a value from its (exponent, mantissa) fields.
+    *
+    * @return
+    *   (isZero, isSubnormal, isInf, isNaN, isQNaN, isSNaN)
+    */
+  def classify(exp: UInt, man: UInt): (Bool, Bool, Bool, Bool, Bool, Bool) = {
+    assert(exp.getWidth == eBits)
+    assert(man.getWidth == mBits)
+    val isZero = exp === 0.U && man === 0.U
+    val isSubnormal = exp === 0.U && man =/= 0.U
+    val isInf = exp === ((1 << eBits) - 1).U && man === 0.U
+    val isNaN = exp === ((1 << eBits) - 1).U && man =/= 0.U
+    val isQNaN = isNaN && man(mBits - 1) === 1.U
+    val isSNaN = isNaN && man(mBits - 1) === 0.U
+    (isZero, isSubnormal, isInf, isNaN, isQNaN, isSNaN)
+  }
+```
+
+考虑到后面还要引入 zero/infinity/NaN 的支持，这里就顺带都检测了一下。有了这些检测以后，就可以知道哪些是 subnormal 了。
+
+接下来，想想怎么处理 subnormal：在已有的代码里，都是按有隐含 1 的 normal 来处理的，1 在最高位，这样后面判断进位的时候，只有两种可能写。如果直接让一个 normal 去乘以 subnormal，那么后面去找最高位的 1 就有很多种可能了。这里给一个简单的做法：把 subnormal 转回 `1.xxx` 的格式，做法是，找到最高的 1 的位置，左移和 normal 进行对齐，同时调整指数。需要注意的是，此时指数的范围可能会超过 eBits 位数能表示的范围，此时需要多加一位来表示。
+
+改写第二版的 step1 代码：
+
+```scala
+  val step1 = prefix("step1") {
+    new {
+      // Split the operands into sign, exponent, and mantissa.
+      val (signA, expA, manA) = fmt.decompose(io.a)
+      val (signB, expB, manB) = fmt.decompose(io.b)
+
+      // Classify the operands.  The Inf/NaN flags are not used yet.
+      val (isZeroA, isSubnormalA, isInfA, isNaNA, isQNaNA, isSNaNA) =
+        fmt.classify(expA, manA)
+      val (isZeroB, isSubnormalB, isInfB, isNaNB, isQNaNB, isSNaNB) =
+        fmt.classify(expB, manB)
+
+      // Convert the exponent field to an unbiased exponent.  Subnormals use
+      // eMin = 1 - bias.
+      // expAUnbiased/expBUnbiased: SInt(eBits); normal inputs use
+      // [eMin, eMax].
+      val expAUnbiased =
+        Mux(
+          isSubnormalA,
+          1.S(fmt.eBits.W) - fmt.bias.S,
+          expA.asSInt - fmt.bias.S
+        )
+      val expBUnbiased =
+        Mux(
+          isSubnormalB,
+          1.S(fmt.eBits.W) - fmt.bias.S,
+          expB.asSInt - fmt.bias.S
+        )
+
+      // Normalize a subnormal mantissa: shift it left until its highest set
+      // bit reaches bit mBits.  manLeftShift has log2Ceil(mBits + 1) bits;
+      // the logic assigns 0..mBits (fp32: 5 bits, values 0..23).
+      def normalizeSubnormal(man: UInt, exp: SInt): (UInt, SInt) = {
+        val manLeftShift = WireInit(0.U(log2Ceil(fmt.mBits + 1).W))
+        for (i <- 0 until fmt.mBits) {
+          when(man(i) === 1.U) {
+            // Later assignments win, so the highest set bit determines the
+            // shift.  Bit i moves to bit mBits after shifting by mBits - i.
+            manLeftShift := (fmt.mBits - i).U
+          }
+        }
+
+        // Normalize the mantissa and adjust the exponent.
+        // resMan: mBits; resExp: SInt(eBits + 1), range
+        // [eMin - mBits, eMax] (fp32: 9 bits, [-149, 127]).
+        val resMan = (man << manLeftShift)(fmt.mBits, 0)
+        // The smallest fp32 subnormal is 1 - bias - mBits = -149, which fits
+        // eBits+1 signed bits.  Zero-extend to eBits+1 bits first, so
+        // the subtraction itself cannot overflow.
+        val resExp = exp - manLeftShift.pad(fmt.eBits + 1).asSInt
+        (resMan, resExp)
+      }
+
+      val (manANormal, expANormal) = normalizeSubnormal(manA, expAUnbiased)
+      val (manBNormal, expBNormal) = normalizeSubnormal(manB, expBUnbiased)
+
+      // Use the normalized subnormal mantissa, or restore the implicit leading
+      // one for normal inputs.  manAActual is mBits + 1 bits.
+      // expAActual is SInt(eBits + 1); normal inputs are in [eMin, eMax],
+      // subnormals in [eMin - mBits, eMin].
+      val manAActual =
+        Mux(isSubnormalA, manANormal, manA + (1 << fmt.mBits).U)
+      val expAActual = Mux(isSubnormalA, expANormal, expAUnbiased)
+      val manBActual =
+        Mux(isSubnormalB, manBNormal, manB + (1 << fmt.mBits).U)
+      val expBActual = Mux(isSubnormalB, expBNormal, expBUnbiased)
+
+      // Result sign.
+      val resSign = signA ^ signB
+    }
+  }
+```
+
+同理，step2 和 step3 里指数的位宽也要进一步加到 eBits+1，以容纳更大范围的指数之和：
+
+```scala
+  val step2 = prefix("step2") {
+    new {
+      // Multiply the mantissas (including the hidden one).  mul is 2*mBits + 2
+      // bits wide and lies in [2^(2*mBits), 2^(2*mBits + 2)).
+      val mul = step1.manAActual * step1.manBActual
+      // Unbiased product exponent.
+      // The smallest subnormal input is 2^(1 - bias - mBits), so the product
+      // exponent can be as low as 2 * (1 - bias - mBits).  It fits in
+      // eBits + 2 signed bits (fp32: -298, 10 bits).  Normal inputs use
+      // [2*eMin, 2*eMax]; subnormals extend this to [2*(eMin - mBits),
+      // 2*eMax].
+      val expMul = Wire(SInt((fmt.eBits + 2).W))
+      expMul := step1.expAActual +& step1.expBActual
+    }
+  }
+
+  val step3 = prefix("step3") {
+    new {
+      // Normalize the product into [1, 2).
+      // If the product is in [2, 4), carry is set: shift right by one and
+      // increment the exponent.  If it is in [1, 2), the exponent remains.
+      //
+      // Example with mBits = 2: 1.1b * 1.1b = 10.01b.
+      // mul = 0b110 * 0b110 = 0b100100, carry = mul[5] = 1,
+      // expMulAdj = expMul + 1.
+      val carry = step2.mul(fmt.mBits * 2 + 1)
+      // resMan: mBits, without the implicit leading one.
+      val resMan = Wire(UInt(fmt.mBits.W))
+      // expMulAdj: SInt(eBits + 2).  Normal inputs use [2*eMin, 2*eMax+1];
+      // subnormal inputs extend the low end to 2*(eMin - mBits).
+      val expMulAdj = Wire(SInt((fmt.eBits + 2).W))
+
+      // RS: roundBit is the first discarded bit (1/2 LSB); stickyBit is the
+      // OR of all remaining discarded bits.  This is sufficient for all five
+      // rounding modes.
+      // carry == 1: resMan = mul[2*mBits : mBits+1] (mBits bits),
+      //             round = mul[mBits], sticky = mul[mBits-1 : 0].orR.
+      // carry == 0: resMan = mul[2*mBits-1 : mBits] (mBits bits),
+      //             round = mul[mBits-1], sticky = mul[mBits-2 : 0].orR.
+      val roundBit = Wire(Bool())
+      val stickyBit = Wire(Bool())
+
+      when(carry) {
+        // Product in [2, 4): drop the leading one and keep the next mBits.
+        resMan := step2.mul(fmt.mBits * 2, fmt.mBits + 1)
+        roundBit := step2.mul(fmt.mBits)
+        stickyBit := step2.mul(fmt.mBits - 1, 0).orR
+        expMulAdj := step2.expMul + 1.S
+      }.otherwise {
+        // Product in [1, 2): keep the leading one and the next mBits.
+        resMan := step2.mul(fmt.mBits * 2 - 1, fmt.mBits)
+        roundBit := step2.mul(fmt.mBits - 1)
+        stickyBit := step2.mul(fmt.mBits - 2, 0).orR
+        expMulAdj := step2.expMul
+      }
+    }
+  }
+```
+
+接下来，来到比较复杂的一部分逻辑：输入的 subnormal，已经转成 exp 范围更大的 normal 去参与计算，但是，最终的结果可能超出 exp 可以表示的范围，此时还得转回 subnormal 或者 zero。此时，就得分两种情况：
+
+1. 第一种情况，exp 小于 eMin（即 1 - bias），此时无法再用 normal 表示，必须转成 subnormal，那么要做的事情是，计算 eMin 减去乘积的指数，也就是尾数要往右移多少位，才能让 exp 等于 eMin，此时需要更新 round 和 sticky bit，因为有更多尾数被移了出去：round bit 是对应新的 1/2，而 sticky bit 是在上一轮的基础上，再把这一部分被舍去的位（也包括之前的 round bit）都或（OR）起来
+2. 第二种情况，exp 大于或等于 eMin，此时可以继续用 normal 表示
+
+这里已经体现出了 round bit 和 sticky bit 的好处了：可以直接在之前计算出来的 round bit 和 sticky bit 的基础上，计算出新的。假如说，把各种情况都考虑上，把各种情况被舍去的尾数都存下来，这个位数可能很多：比如输入的两个数都很小，exp 在规格化后都只有 1 - bias - mBits，那么乘积的 exp 只有 `2 - 2 * bias - 2 * mBits`，为了把指数恢复到 `1 - bias`，需要右移 `2 * mBits + bias - 1` 位，所以被舍去的尾数可能会很长。与其全都存下来再或（OR），不如在舍去的同时就把会被舍去的位都或（OR）起来。
+
+那么，这就是第三版设计的第四步：
+
+```scala
+  val step4 = prefix("step4") {
+    new {
+      // If the exact product is below the normal range, right-shift the
+      // mantissa and derive new RS bits.
+      //
+      // The shift is eMin - expMulAdj.  Since expAActual >= eMin - mBits,
+      // the shift is at most 2*mBits + bias - 1; all mantissa bits may be
+      // shifted out.
+      // resManAfterShift: mBits; expMulAdjAfterShift: SInt(eBits + 1).
+      // Supported results: expMulAdjAfterShift in [-bias, eMax]
+      // (fp32: [-127, 127]).
+      val resManAfterShift = Wire(UInt(fmt.mBits.W))
+      val expMulAdjAfterShift = Wire(SInt((1 + fmt.eBits).W))
+      val roundBitAfterShift = Wire(Bool())
+      val stickyBitAfterShift = Wire(Bool())
+
+      // True when the exact product is below 2^eMin.  Rounding may still
+      // produce the smallest normal.
+      val outputSubnormal = step3.expMulAdj < (1 - fmt.bias).S
+      when(outputSubnormal) {
+        // rightShift: SInt(eBits + 2), range [1, 2*mBits + bias - 1]
+        // (fp32: [1, 172]).
+        val rightShift = (1 - fmt.bias).S - step3.expMulAdj
+        // Include the implicit leading one; it can become round or sticky.
+        // resManWithLeadingOne: mBits + 1 bits.
+        val resManWithLeadingOne = step3.resMan + (1 << fmt.mBits).U
+        resManAfterShift := resManWithLeadingOne >> rightShift.asUInt
+
+        // round = mantissa bit (rightShift - 1).
+        roundBitAfterShift := false.B
+        for (i <- 0 until (fmt.mBits + 1)) {
+          when(rightShift === (i + 1).S) {
+            roundBitAfterShift := resManWithLeadingOne(i)
+          }
+        }
+
+        // sticky = old round/sticky | all mantissa bits below round
+        // (index < rightShift - 1).
+        stickyBitAfterShift := step3.stickyBit | step3.roundBit | (Seq
+          .tabulate(fmt.mBits + 1) { i =>
+            Mux(rightShift > (i + 1).S, resManWithLeadingOne(i), false.B)
+          })
+          .reduce(_ || _)
+
+        // A subnormal result uses unbiased exponent -bias (biased field 0).
+        expMulAdjAfterShift := (0 - fmt.bias).S
+      }.otherwise {
+        // Normal result: keep the product and its RS.
+        resManAfterShift := step3.resMan
+        roundBitAfterShift := step3.roundBit
+        stickyBitAfterShift := step3.stickyBit
+        expMulAdjAfterShift := step3.expMulAdj
+      }
+    }
+  }
+```
+
+第五步，就是用新计算出来的 round bit，sticky bit 和 lsb 来计算 rounding：
+
+```scala
+  val step5 = prefix("step5") {
+    new {
+      // Decide whether to increment the truncated mantissa.  The increment can
+      // carry into the exponent; bits shifted out by the subnormal adjustment
+      // are already reflected in the RS bits.
+      val increment = FMul.roundingLogic(
+        io.roundingMode,
+        step1.resSign,
+        step4.roundBitAfterShift,
+        step4.stickyBitAfterShift,
+        step4.resManAfterShift(0)
+      )
+    }
+  }
+```
+
+最后的第六步和之前一样，尾数加一，然后调整指数；在前面的第四步里，对于 subnormal 数，它的 exp 会被设为 `0 - bias`，那么当它最后写回去的时候，加上 bias 正好就是 0，正好就是 subnormal 的 exp 表示，而如果尾数加一时，恰好把它从 subnormal 加回了 normal，那么它的 exp 加一后，正好就是 eMin，这样就不需要额外的处理了：
+
+```
+  0.1111111 x exp(2, eMin)
++ 0.0000001 x exp(2, eMin)
+--------------------------
+  1.0000000 x exp(2, eMin)
+```
+
+第六步的代码：
+
+```scala
+  val step6 = prefix("step6") {
+    new {
+      // Add the rounding increment; it may carry out of the mantissa
+      // (e.g. 11...11 + 1 = 10...00).  Use +& for the extra carry bit.
+      // resManAfterPlus: mBits + 1 bits; carryAfterPlus is bit mBits.
+      val resManAfterPlus =
+        Mux(
+          step5.increment,
+          step4.resManAfterShift +& 1.U,
+          step4.resManAfterShift
+        )
+      val carryAfterPlus = resManAfterPlus(fmt.mBits)
+
+      // On carry, increment the exponent and clear the mantissa.  This also
+      // promotes a rounded subnormal to the smallest normal.
+      val expMulAdjAfterPlus =
+        Mux(
+          carryAfterPlus,
+          step4.expMulAdjAfterShift + 1.S,
+          step4.expMulAdjAfterShift
+        )
+      val resManFinal =
+        Mux(carryAfterPlus, 0.U, resManAfterPlus(fmt.mBits - 1, 0))
+
+      // Add the bias and pack the result.
+      // resExp: SInt(eBits + 1); supported values are [0, 2*bias] for fp32
+      // ([0, 254]).  Keep the low eBits bits as the exponent field;
+      // out-of-range results (overflow) are ignored.
+      val resExp = expMulAdjAfterPlus + fmt.bias.S
+
+      // Compute the final result.
+      // Widths: finalSign 1 bit, finalExp eBits, finalMan mBits.
+      val finalSign = Wire(Bool())
+      val finalExp = Wire(UInt(fmt.eBits.W))
+      val finalMan = Wire(UInt(fmt.mBits.W))
+
+      finalSign := step1.resSign
+      finalExp := resExp.asUInt(fmt.eBits - 1, 0)
+      finalMan := resManFinal
+      io.res := fmt.compose(
+        finalSign,
+        finalExp,
+        finalMan
+      )
+
+      // Not implemented.
+      io.flags := FloatFlags.zero
+    }
+  }
+```
+
+至此，浮点乘法单元的主要逻辑已经完成：支持 normal/subnormal 的输入和输出，支持五种 rounding mode。
+
 ## 参考
 
 最后给出一些文档，供实现时参考：
