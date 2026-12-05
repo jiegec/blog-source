@@ -11,64 +11,64 @@ categories:
 
 ## 前言
 
-最近研究了各种浮点计算硬件（[链接 1](https://jia.je/kb/hardware/nvidia_tensor_core.html)，[链接 2](https://jia.je/kb/hardware/fp_rounding.html)，[链接 3](https://jia.je/kb/hardware/gpgpu.html)），但发现自己对 FPU 到底做了哪些事情、以及硬件具体是怎么实现和优化的，并不是那么明白。所以自己动手写一个 FPU，从无到有，再进行优化。
+最近研究了各种浮点计算硬件（[链接 1](https://jia.je/kb/hardware/nvidia_tensor_core.html)，[链接 2](https://jia.je/kb/hardware/fp_rounding.html)，[链接 3](https://jia.je/kb/hardware/gpgpu.html)），但发现自己对 FPU 到底做了哪些事、硬件具体又是怎么实现和优化的，并不十分清楚。所以决定自己动手写一个 FPU，从无到有，再进行优化。
 
 <!-- more -->
 
-这个系列的第一篇博客的目标是：实现一个符合 IEEE-754 标准的浮点乘法单元。
+这个系列第一篇的目标是：实现一个符合 IEEE 754 标准的浮点乘法单元。
 
-## IEEE-754
+## IEEE 754
 
-首先快速回顾一下 IEEE-754 是如何规定浮点格式和运算的，这里只讨论二进制浮点，不涉及十进制浮点。浮点数分为三个部分：sign，exponent 和 mantissa（官方称呼是 significand，这里统一用 mantissa，缩写为 man，避免缩写和 sign 冲突）。常见的几种浮点格式，每部分的位数见下（Sign-Exp-Man）：
+先快速回顾一下 IEEE 754 如何规定浮点格式和运算。这里只讨论二进制浮点，不涉及十进制浮点。浮点数由三个部分组成：sign、exponent 和 mantissa（官方称呼是 significand；这里统一用 mantissa，缩写为 man，以免与 sign 混淆）。常见的几种浮点格式，各字段的位数见下（Sign-Exp-Man，均指字段位数）：
 
-- FP64: 1-11-51
+- FP64: 1-11-52
 - FP32: 1-8-23
 - TF32: 1-8-10
 - FP16: 1-5-10
 - BF16: 1-8-7
 
-Exponent 采用移码，Bias 等于 `2^(eBits-1) - 1`，比如 FP32 的 Bias 就是 `2^7 - 1 = 127`。
+Exponent 采用移码，Bias 等于 `2^(eBits-1) - 1`。比如 FP32 的 Bias 就是 `2^7 - 1 = 127`。
 
 浮点数分为如下五类：
 
-- Zero：Exp 和 Man 都是零，有正零和负零
-- Normal：Exp 在 `[1, 2^eBits - 2]`，考虑 Bias，对应 `[2 - 2^(eBits - 1), 2^(eBits - 1) - 1]`，比如 FP32 的 Exp 范围就是 `[-126, 127]`，Man 有隐含的一：`1.Man * 2^Exp`
-- Subnormal：Exp 置为零，但实际表示的 Exp 是 `2 - 2^(eBits - 1)`，即 Normal 范围里的最小 Exp，比如 FP32 就是 -126，Man 没有隐含的一：`0.Man * 2^Exp`
-- Infinity：Exp 置为全一即 `2^eBits - 1`，且 Man 全零，有正无穷和负无穷
-- NaN：Exp 置为全一即 `2^eBits - 1`，且 Man 非零，分 quiet NaN 和 signaling NaN
+- Zero：Exp 和 Man 全为零，有正零和负零
+- Normal：Exp 在 `[1, 2^eBits - 2]`，减去 Bias 后对应的实际指数在 `[2 - 2^(eBits - 1), 2^(eBits - 1) - 1]`，比如 FP32 的实际 Exp 范围就是 `[-126, 127]`；Man 有隐含的一，即 `1.Man * 2^Exp`
+- Subnormal：Exp 字段全为零，但实际表示的 Exp 是 `2 - 2^(eBits - 1)`，也就是 Normal 范围里最小的 Exp（FP32 为 -126）；Man 没有隐含的一，即 `0.Man * 2^Exp`
+- Infinity：Exp 为全一，即 `2^eBits - 1`，且 Man 全零，有正无穷和负无穷
+- NaN：Exp 为全一，即 `2^eBits - 1`，且 Man 非零，分 quiet NaN 和 signaling NaN
 
-计算的时候，先按无限精度来计算，然后再 round 到一个可以表示的浮点数上。有这些 rounding mode：
+计算时，先按无限精度求出结果，再 round 到目标格式能表示的浮点数上。rounding mode 有这几种：
 
-- roundTiesToEven：round 到最近的浮点数，如果到两个浮点数距离相同，就选 mantissa 是偶数的那一个
-- roundTiesToAway；round 到最近的浮点数，如果到两个浮点数距离相同，就选 mantissa 更大的那一个
+- roundTiesToEven：round 到最近的浮点数；如果到两个浮点数的距离相同，就选 mantissa 为偶数的那一个
+- roundTiesToAway：round 到最近的浮点数；如果到两个浮点数的距离相同，就选 mantissa 更大的那一个
 - roundTowardPositive：向正无穷方向 round
 - roundTowardNegative：向负无穷方向 round
 - roundTowardZero：向零 round
 
-对于二进制浮点，roundTiesToAway 可以不实现，其他四个都要实现。
+对于二进制浮点，roundTiesToAway 可以不实现，其余四种都必须实现。
 
-运算的时候，还会生成五种 exception flag：
+运算时还会产生五种 exception flag：
 
 - invalid：运算不合法
 - division by zero：除零
 - overflow：结果太大，无法用 normal 表示
-- underflow：结果太小，无法用 normal 表示，并且结果无法精确表示
-- inexact：结果无法精确表示，也就是出现了误差
+- underflow：结果太小，无法用 normal 表示，并且无法精确表示
+- inexact：结果无法精确表示，也就是说出现了误差
 
-其中，underflow 信号因为历史原因，有两种不同的实现方法：
+其中，underflow 的判定因为历史原因有两种不同的做法（即 tininess before/after rounding）：
 
-- 一种是在 rounding 之前（ARM/PowerPC/SPARC）：以 rounding 之前的结果的范围，决定是否出现 underflow
-- 一种是在 rounding 之后（x86/RISC-V/MIPS/LoongArch）：以 normal 的范围考虑 rounding，是否出现 underflow
+- 在 rounding 之前判定（ARM/PowerPC/SPARC）：看 rounding 之前结果的量级，决定是否产生 underflow
+- 在 rounding 之后判定（x86/RISC-V/MIPS/LoongArch）：先把结果 round 到目标格式，再看舍入后的结果是否落在 normal 范围之外
 
-二者在一些边界情况下会出现不一样的结果。
+两种做法在一些边界情况下会给出不同的结果。
 
-到这，背景知识就介绍的差不多了，接下来，就开始动手写 FPU 里的浮点乘法单元。
+到这里，背景知识就介绍得差不多了，接下来开始动手实现浮点乘法单元。
 
 ## 浮点乘法
 
 ### 原理
 
-首先，分析一下浮点乘法需要做什么：先考虑最简单的情况，两个 normal 浮点数相乘，以 bf16 为例，应该是：
+先分析一下浮点乘法要做什么。从最简单的情况开始：两个 normal 浮点数相乘，以 bf16 为例，可以写成：
 
 ```
   1.aaaaaaa x 2^expA
@@ -77,11 +77,11 @@ x 1.bbbbbbb x 2^expB
  cc.cccccccccccccc x 2^(expA+B)
 ```
 
-可见，就是尾数（带有开头的 1.）相乘，然后指数相加。但是最终的这个结果肯定是不能直接拿来存的，它有两个问题：
+可见，就是把带隐含 1 的尾数相乘，再把指数相加。但这样得到的结果还不能直接存下来，有两个问题。
 
-首先，小数点前可能是一位（比如 1.0 x 1.1 = 1.1），也可能是两位（比如 1.1 x 1.1 = 10.01），如果是后者，那么重新规格化的时候，还得整体右移一位，同时指数加一。
+首先，小数点前可能有一位（比如 1.0 x 1.1 = 1.1），也可能有两位（比如 1.1 x 1.1 = 10.01）；如果是后者，重新规格化时还得整体右移一位，同时指数加一。
 
-其次，尾数太长，无法保存下来，必须要舍入；舍入的时候，要根据第一步的结果，找到最低位应该在哪一位：
+其次，尾数太长，超出目标格式能保存的范围，必须舍入。舍入时，要先根据乘积的情况，确定最低位应该保留到哪一位：
 
 ```
 Case 1:
@@ -95,29 +95,29 @@ c.ccccccccccccccc x 2^(expA+B+1)
         ^12345678
 ```
 
-用 `^` 标出来的就是结果尾数里的最低位，可见两种情况，被舍掉的位数不同：第一种情况，整数部分没有出现进位，舍去的就是最低 7 位；第二种情况，整数部分出现了进位，舍去的就是最低 8 位。
+用 `^` 标出的是结果尾数的最低位。可以看到，两种情况被舍掉的位数不同：第一种情况小数点前没有进位，舍去最低 7 位；第二种情况小数点前出现了进位，舍去最低 8 位。
 
-为啥舍去的是哪些尾数这么重要呢？回忆 rounding mode，看看实现这些 rounding mode 需要做哪些判断：
+为什么被舍掉的是哪几位这么重要？回忆一下 rounding mode，看看实现它们需要做哪些判断：
 
-- round toward zero：最简单的模式，尾数总是不变的，不需要看舍去的部分是多少
-- round toward positive/negative：这两种比较简单，只需要看被舍去的部分是零还是非零。比如说，对于 round toward positive，如果被舍去的部分是零，说明结果是精确的，那就不变；如果被舍去的部分非零，说明结果介于两个浮点数之间，那就根据它的符号位来决定，尾数是否要加一
-- round to nearest, ties to even/away：这两种情况比较复杂，需要判断三种情况，分别是：
-    - 比 0.5 要小：以 Case 1 被舍去的 7 位 ccccccc 为例，就是要小于 0b1000000，此时尾数不变
-    - 比 0.5 要大：以 Case 1 被舍去的 7 位 ccccccc 为例，就是要大于 0b1000000，此时尾数加一
-    - 刚好等于 0.5：以 Case 1 被舍去的 7 位 ccccccc 为例，就是要恰好等于 0b1000000，舍入到 even（要让 `^` 指向的那一位变成 0）或者 away（尾数加一）
+- round toward zero：最简单的模式，直接把多余的位截掉，不需要看被舍去的部分是多少
+- round toward positive/negative：这两种比较简单，只需要看被舍去的部分是否为零。以 round toward positive 为例：如果被舍去的部分全为零，说明结果精确，尾数不变；如果非零，说明结果介于两个相邻浮点数之间，此时要根据结果的符号位决定尾数是否加一，即正数加一，负数不变
+- round to nearest, ties to even/away：这两种最复杂，需要区分三种情况：
+    - 比 0.5 小：以 Case 1 被舍去的 7 位 `ccccccc` 为例，就是要小于 `0b1000000`，此时尾数不变
+    - 比 0.5 大：以 Case 1 被舍去的 7 位 `ccccccc` 为例，就是要大于 `0b1000000`，此时尾数加一
+    - 刚好等于 0.5：以 Case 1 被舍去的 7 位 `ccccccc` 为例，就是要恰好等于 `0b1000000`；此时舍入到 even（让 `^` 指向的那一位变成 0）或 away（尾数加一）
 
-所以，核心就是首先看被舍去的部分的最高位，判断它是不是小于 0.5，再看其余的位是不是全零，从而判断它是不是恰好等于 0.5。此时两个 Case 被舍去的部分不同，要判断的位也就不同。
+所以核心是：先看被舍去部分的最高位，判断它小于还是大于等于 0.5；再看其余位是否全为零，从而判断是否恰好等于 0.5。两个 Case 被舍去的部分不同，需要判断的位也就不同。
 
 ### 第一版
 
-接下来，就用 Chisel 语言开始编写第一版的浮点乘法单元。这一版特别简单，只支持 normal 范围的输入，并假设结果依然还在 normal 范围里，只实现 round toward zero 模式，不计算 flags。此时要做的事情就是：
+接下来用 Chisel 语言编写第一版浮点乘法单元。这一版非常简单：只接受 normal 范围的输入，假设结果仍在 normal 范围内，只实现 round toward zero 模式，也不计算 flags。要做的事情是：
 
-1. 解析输入的信号，把它的 sign、exp 和 man 信号解出来
-2. 把 bias 加回到 exp，恢复 man 开头的 1，然后对两个尾数求乘法，同时计算 exp 之和
-3. 根据乘法进位与否，判断是 Case 1 还是 Case 2，结果的尾数是乘积的哪一段
-4. 把结果转回 sign、exp 和 man 格式
+1. 解析输入信号，拆分出 sign、exp 和 man
+2. 从 exp 中减去 bias，还原出实际指数；补回 man 隐含的 1；对两个尾数求积，同时计算 exp 之和
+3. 根据乘法是否产生进位，判断属于 Case 1 还是 Case 2，取出结果尾数对应的那一段
+4. 把结果重新打包成 sign、exp 和 man 格式
 
-首先来看第一部分，解析输入并恢复 exp 和 man：
+先来看第一部分：解析输入，恢复 exp 和 man。
 
 ```scala
   val step1 = prefix("step1") {
@@ -143,7 +143,7 @@ c.ccccccccccccccc x 2^(expA+B+1)
   }
 ```
 
-为了支持多种浮点格式，代码里用到的各种宽度，都是根据浮点格式动态算出来的：
+为了支持多种浮点格式，代码里用到的各种宽度都由浮点格式动态推导出来：
 
 ```scala
 final case class FloatFmt(
@@ -188,7 +188,7 @@ final case class FloatFmt(
 }
 ```
 
-有了这个定义以后，可以很容易地支持各种浮点格式，比如：
+有了这个定义，就可以很容易地支持各种浮点格式，比如：
 
 ```scala
 object FloatFmt {
@@ -199,7 +199,7 @@ object FloatFmt {
 }
 ```
 
-回到浮点乘法实现。第二步，就要做尾数的乘法，和指数的加法：
+回到乘法实现。第二步做尾数乘法和指数加法：
 
 ```scala
   val step2 = prefix("step2") {
@@ -216,7 +216,7 @@ object FloatFmt {
   }
 ```
 
-接下来，就需要判断两种不同的 Case 了，根据乘积的 `2 * mBits + 1` 位判断，然后把最高位 1 和往后的 mBits 位提取出来，指数也做相应的调整；由于是 round toward zero (RTZ)，不需要考虑被舍去的部分是多少。
+接下来要区分两种 Case：先看乘积的最高位（第 `2 * mBits + 1` 位）判断是否产生进位，再把紧跟在最高位 1 后面的 mBits 位取出来作为结果尾数，指数也做相应调整。由于采用 round toward zero (RTZ)，不需要关心被舍去的部分是多少。
 
 ```scala
   val step3 = prefix("step3") {
@@ -252,7 +252,7 @@ object FloatFmt {
   }
 ```
 
-最后一步，就是把 exp 的 bias 加回去，再组装起来：
+最后一步，把 bias 加回 exp，再拼装成浮点数：
 
 ```scala
   val step4 = prefix("step4") {
@@ -276,11 +276,11 @@ object FloatFmt {
   }
 ```
 
-这样，就成功计算出了第一版浮点乘法器。
+这样，第一版浮点乘法单元就完成了。
 
 ## 参考
 
-最后给出一些文档，可供实现时参考：
+最后给出一些文档，供实现时参考：
 
 - [Handbook of Floating-Point Arithmetic](https://link.springer.com/book/10.1007/978-3-319-76526-6)
 - [IEEE 754-2019](https://ieeexplore.ieee.org/document/8766229)
