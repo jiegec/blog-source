@@ -809,6 +809,180 @@ object FloatFmt {
 
 至此，浮点乘法单元的主要逻辑已经完成：支持 normal/subnormal 的输入和输出，以及全部五种 rounding mode。
 
+### 第四版：给第三版增加 zero/infinity/NaN 支持
+
+接下来，第四版就要增加 zero/inifinity/NaN 支持。在之前的代码里，已经判断了输入的具体类型，为了支持 zero/infinity/NaN，要做的事情就是做一些额外的判断，把几种特殊情况处理一下：
+
+1. 涉及到 NaN 的计算，结果都是 qNaN（quiet NaN）
+2. 0 乘以无穷，也是 qNaN
+3. normal/subnormal 乘以无穷，还是无穷
+4. normal/subnormal 乘以零，还是零
+
+此外，还需要处理浮点乘法过程中，exp 超出 eMax（2 * bias）的情况，之前只处理了 subnormal。具体做法也很简单：如果 exp 大于 eMax，那么结果就介于最大可表示的 normal 数（maxFinite，exp 是 2 * bias，man 是全一）和无穷大之间。因此，在不同的 rounding mode 下，会得到不同的结果：
+
+- round to nearest, ties to even/away：结果都是 infinity
+- round toward positive：算出来是正数，那么结果是 infinity；如果算出来是负数，那就是 -maxFinite
+- round toward negative：算出来是正数，那么结果是 maxFinite；如果算出来是负数，那就是 -infinity
+- round toward zero：正负 maxFinite
+
+做好这些处理即可：
+
+```scala
+  val step6 = prefix("step6") {
+    new {
+      // Add the rounding increment; it may carry out of the mantissa
+      // (e.g. 11...11 + 1 = 10...00).  Use +& for the extra carry bit.
+      // resManAfterPlus: mBits + 1 bits; carryAfterPlus is bit mBits.
+      val resManAfterPlus =
+        Mux(
+          step5.increment,
+          step4.resManAfterShift +& 1.U,
+          step4.resManAfterShift
+        )
+      val carryAfterPlus = resManAfterPlus(fmt.mBits)
+
+      // On carry, increment the exponent and clear the mantissa.  This also
+      // promotes a rounded subnormal to the smallest normal.
+      val expMulAdjAfterPlus =
+        Mux(
+          carryAfterPlus,
+          step4.expMulAdjAfterShift + 1.S,
+          step4.expMulAdjAfterShift
+        )
+      // resManFinal: mBits; overflow uses all ones for maxFinite.
+      val resManFinal = Wire(UInt(fmt.mBits.W))
+
+      // resExp: UInt(eBits).  In the normal/subnormal path this is the
+      // biased exponent [0, 2*bias] (fp32: [0, 254]); overflow overrides it
+      // with the infinity exponent.
+      val resExp = Wire(UInt(fmt.eBits.W))
+
+      // Handle exponent overflow.  Select infinity or the largest finite
+      // value from the rounding mode and result sign:
+      //   RNE: infinity
+      //   RNA: infinity
+      //   RUP: +infinity, -maxFinite
+      //   RDN: +maxFinite, -infinity
+      //   RTZ: maxFinite
+      // maxFinite has biased exponent 2^eBits-2 and all-ones mantissa.
+      when(expMulAdjAfterPlus > fmt.eMax.S) {
+        // Overflow result depends on the rounding mode and sign.
+        when(io.roundingMode === RoundingMode.RDN) {
+          // Toward negative infinity.
+          when(step1.resSign === 0.U) {
+            // Positive result: maxFinite.
+            resExp := fmt.expMaxFinite
+            resManFinal := fmt.manMaxFinite
+          }.otherwise {
+            // Negative result: infinity.
+            resExp := fmt.expInf
+            resManFinal := fmt.manInf
+          }
+        }.elsewhen(io.roundingMode === RoundingMode.RUP) {
+          // Toward positive infinity.
+          when(step1.resSign === 0.U) {
+            // Positive result: infinity.
+            resExp := fmt.expInf
+            resManFinal := fmt.manInf
+          }.otherwise {
+            // Negative result: maxFinite.
+            resExp := fmt.expMaxFinite
+            resManFinal := fmt.manMaxFinite
+          }
+        }.elsewhen(io.roundingMode === RoundingMode.RTZ) {
+          // Toward zero: maxFinite.
+          resExp := fmt.expMaxFinite
+          resManFinal := fmt.manMaxFinite
+        }.otherwise {
+          // RNE/RNA: infinity.
+          resExp := fmt.expInf
+          resManFinal := fmt.manInf
+        }
+      }.otherwise {
+        // Convert the unbiased exponent back to the biased field.
+        resExp := (expMulAdjAfterPlus + fmt.bias.S).asUInt
+        resManFinal := Mux(
+          carryAfterPlus,
+          0.U,
+          resManAfterPlus(fmt.mBits - 1, 0)
+        )
+      }
+
+      // Select the final result from the special-value cases.  NaN has
+      // priority, then infinity, then zero; otherwise use the finite path.
+      // Every branch below assigns all three fields.
+      // Widths: finalSign 1 bit, finalExp eBits, finalMan mBits.
+      val finalSign = Wire(Bool())
+      val finalExp = Wire(UInt(fmt.eBits.W))
+      val finalMan = Wire(UInt(fmt.mBits.W))
+      when(step1.isZeroA) {
+        // A is zero.
+        when(step1.isInfB || step1.isNaNB) {
+          // 0 * infinity, or 0 * NaN: qNaN.
+          finalSign := false.B
+          finalExp := fmt.expQNaN
+          finalMan := fmt.manQNaN
+        }.otherwise {
+          // 0 * finite, or 0 * zero: signed zero.
+          finalSign := step1.resSign
+          finalExp := fmt.expZero
+          finalMan := fmt.manZero
+        }
+      }.elsewhen(step1.isInfA) {
+        // A is infinity.
+        when(step1.isZeroB || step1.isNaNB) {
+          // infinity * 0, or infinity * NaN: qNaN.
+          finalSign := false.B
+          finalExp := fmt.expQNaN
+          finalMan := fmt.manQNaN
+        }.otherwise {
+          // infinity * finite, or infinity * infinity: signed infinity.
+          finalSign := step1.resSign
+          finalExp := fmt.expInf
+          finalMan := fmt.manInf
+        }
+      }.elsewhen(step1.isNaNA) {
+        // A is NaN: canonical qNaN.
+        finalSign := false.B
+        finalExp := fmt.expQNaN
+        finalMan := fmt.manQNaN
+      }.otherwise {
+        // A is finite non-zero.
+        when(step1.isZeroB) {
+          // finite * zero: signed zero.
+          finalSign := step1.resSign
+          finalExp := fmt.expZero
+          finalMan := fmt.manZero
+        }.elsewhen(step1.isInfB) {
+          // finite * infinity: signed infinity.
+          finalSign := step1.resSign
+          finalExp := fmt.expInf
+          finalMan := fmt.manInf
+        }.elsewhen(step1.isNaNB) {
+          // finite * NaN: canonical qNaN.
+          finalSign := false.B
+          finalExp := fmt.expQNaN
+          finalMan := fmt.manQNaN
+        }.otherwise {
+          // Both operands are finite non-zero.
+          finalSign := step1.resSign
+          finalExp := resExp
+          finalMan := resManFinal
+        }
+      }
+      io.res := fmt.compose(
+        finalSign,
+        finalExp,
+        finalMan
+      )
+
+      // Not implemented.
+      io.flags := FloatFlags.zero
+    }
+  }
+```
+
+
 ## 参考
 
 最后给出一些文档，供实现时参考：
