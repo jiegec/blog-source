@@ -982,6 +982,7 @@ object FloatFmt {
   }
 ```
 
+到这，浮点乘法单元已经基本完成，支持了所有的输入和输出类型，rounding mode，只差 exception flag 的计算了。当然，一些浮点乘法单元还会做 NaN 的 payload propagation，这里就不做了，统一用 canonical qNaN。
 
 ## 参考
 
