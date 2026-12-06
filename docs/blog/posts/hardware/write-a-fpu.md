@@ -52,8 +52,8 @@ Exponent 采用移码，Bias 等于 `2^(eBits-1) - 1`。比如 FP32 的 Bias 就
 - invalid：运算不合法
 - division by zero：除零
 - overflow：结果太大，无法用 normal 表示
-- underflow：结果太小，无法用 normal 表示，并且无法精确表示
-- inexact：结果无法精确表示，也就是说出现了误差
+- underflow：结果太小，无法用 normal 表示（一般也把这个条件称为 tiny），并且无法精确表示
+- inexact：结果无法精确表示，也就是说出现了误差，overflow 也算
 
 其中，underflow 的判定因为历史原因有两种不同的做法（即 tininess before/after rounding）：
 
@@ -983,6 +983,161 @@ object FloatFmt {
 ```
 
 到这里，浮点乘法单元已经基本完成：支持所有输入/输出类型和全部 rounding mode，只差 exception flag 的计算。当然，一些浮点乘法单元还会做 NaN 的 payload propagation，这里就不做了，统一用 canonical qNaN。
+
+### 第五版：给第四版增加 exception flag 支持
+
+第五版填补功能最后的空白：计算 exception flag。对于浮点乘法，几种 exception flag 的计算方式：
+
+- invalid：运算不合法，那就在 0 乘以无穷或者出现 sNaN 的时候设置 invalid
+- division by zero：除零，浮点乘法不会出现
+- overflow：结果太大，无法用 normal 表示，那就是 rounding 后的 exp 超出了 eMax
+- underflow：结果太小，无法用 normal 表示，并且无法精确表示，这个比较复杂：
+    - 对于 before rounding，实现起来比较简单，就在 rounding 之前，判断一下 exp，如果 exp 小于 eMin，且 inexact，就设置 underflow
+    - 对于 after rounding，实现起来比较复杂，主要在于标准里要求用 normal 范围来进行 rounding 判断，所以需要重新做一次 rounding 判断，看看它在考虑 rounding 后，exp 还是否小于 eMin 且 inexact
+- inexact：结果无法精确表示，也就是说出现了误差，那就看 round bit 和 sticky bit，以及是否 overflow
+
+首先，什么时候，before rounding 和 after rounding 会出现不同的结果呢？例如，计算结果是 `1.11111111 x 2^(eMin - 1)`，对于 before rounding，直接看它的 exp 小于 eMin，此时还满足 inexact，会直接设置 underflow：
+
+```
+1.11111111 x 2^(eMin-1)
+        ^R
+
+round toward positive: +1
+inexact: round == 1
+```
+
+如果是 after rounding，这个数就会 round 到 `1.0 x 2^eMin`，那么 exp 就等于 eMin，不会设置 underflow 了。
+
+接下来是第二个问题：after rounding 模式下，可以直接用计算结果的 exp 和 eMin 比较吗？也不行，下面是一个反例 `1.111111101 x 2^(eMin-1)`：
+
+```
+1.111111101 x 2^(eMin-1)
+        ^R
+
+round to nearest, ties to even: +0
+```
+
+由于标准里规定了，在考虑 underflow 的时候，要按 normal 的精度来进行 rounding，此时不会设置 underflow。但是，由于计算结果属于 subnormal 范围，在转成 subnormal 的时候，又会 round 到 `1.0 x 2^eMin`：
+
+```
+0.1111111101 x 2^eMin
+        ^R
+
+round to nearest, ties to even: +1
+```
+
+就是这个 1 bit 之差，导致了在 after rounding 模式下，为了计算 underflow，需要重新做一次 rounding mode 处理，而不能直接借用最终的结果。
+
+下面给出相关代码：
+
+首先是 invalid，就在出现零乘以 infinity 或者 sNaN 的时候设置，其他时候就按更早时候设置的默认值 false：
+
+```scala
+      when(step1.isZeroA) {
+        when(step1.isInfB || step1.isNaNB) {
+          io.flags.invalid := step1.isInfB || step1.isSNaNB
+        }
+      }.elsewhen(step1.isInfA) {
+        when(step1.isZeroB || step1.isNaNB) {
+          io.flags.invalid := step1.isZeroB || step1.isSNaNB
+        }
+      }.elsewhen(step1.isNaNA) {
+        io.flags.invalid := step1.isSNaNA || step1.isSNaNB
+      }.otherwise {
+        when(step1.isNaNB) {
+          io.flags.invalid := step1.isSNaNB
+        }
+      }
+```
+
+division by zero 总是零。
+
+overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFinite：
+
+```scala
+      when(expMulAdjAfterPlus > fmt.eMax.S) {
+        io.flags.overflow := true.B
+      }
+```
+
+接着是 underflow，首先看 before rounding 模式下的处理，很简单，就看 exp 和 eMin 的大小关系：
+
+```scala
+      // Set for every exact product below 2^eMin.
+      // This is the tininess-before-rounding candidate used in step6.
+      val tinyAfterShift = WireDefault(false.B)
+      val outputSubnormal = step3.expMulAdj < (1 - fmt.bias).S
+      when(outputSubnormal) {
+        // The exact product is below 2^eMin; rounding may still promote it
+        // to the smallest normal.
+        tinyAfterShift := true.B
+      }
+```
+
+接下来，就是 after rounding 的处理：如果 exp 小于 eMin - 1，那不可能出现 round 到 normal 范围的可能，直接设置 tiny；只有在 exp 恰好等于 eMin - 1 的时候，需要重新 round 一次，直接用乘积，在重新 normalize 之前：
+
+```scala
+      // Tininess after rounding.
+      //
+      // IEEE 754 rounds at the destination precision with an unbounded
+      // exponent before testing for tininess.  This is not the same as the
+      // coarser subnormal grid used by step4, so decide from step3:
+      //
+      //   expMulAdj <  eMin - 1: always tiny
+      //   expMulAdj >  eMin - 1: never tiny
+      //   expMulAdj == eMin - 1: only an all-ones resMan can carry into 2.0
+      val tinyAfterRound = Wire(Bool())
+      when(step3.expMulAdj < (fmt.eMin - 1).S) {
+        // Strictly below half the smallest normal: always tiny.
+        tinyAfterRound := true.B
+      }.elsewhen(step3.expMulAdj > (fmt.eMin - 1).S) {
+        // At or above the smallest normal: never tiny.
+        tinyAfterRound := false.B
+      }.otherwise {
+        // expMulAdj == eMin - 1: only an all-ones significand can carry.
+        when(step3.resMan === ((1 << fmt.mBits) - 1).U) {
+          // Recompute the increment from step3 RS at normal precision.
+          // This is the rounding that can cross into the smallest normal.
+          val incrementForTiny = FMul.roundingLogic(
+            io.roundingMode,
+            step1.resSign,
+            step3.roundBit,
+            step3.stickyBit,
+            step3.resMan(0)
+          )
+
+          // Increment => carry to 2.0, i.e. the smallest normal, so not
+          // tiny.  No increment => the unbounded result is still below the
+          // smallest normal, so tiny.
+          tinyAfterRound := !incrementForTiny
+        }.otherwise {
+          // No carry is possible, so the unbounded result remains below the
+          // smallest normal.
+          tinyAfterRound := true.B
+        }
+      }
+```
+
+最后就是 inexact：
+
+```scala
+          // Inexact when any bit was discarded, or on overflow.
+          io.flags.inexact := step4.roundBitAfterShift || step4.stickyBitAfterShift || io.flags.overflow
+```
+
+最后，综合两种情况下的 underflow：
+
+```scala
+          // IEEE 754 raises underflow only for a tiny result that is also
+          // inexact; an exact subnormal has no underflow.
+          when(io.tininessMode === TininessMode.Before) {
+            io.flags.underflow := step4.tinyAfterShift && io.flags.inexact
+          }.otherwise {
+            io.flags.underflow := tinyAfterRound && io.flags.inexact
+          }
+```
+
+这样，就得到了第五版的浮点乘法单元，他已经实现了所有功能，只是在面积和时序上没有做任何优化。
 
 ## 参考
 
