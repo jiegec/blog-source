@@ -986,17 +986,17 @@ object FloatFmt {
 
 ### 第五版：给第四版增加 exception flag 支持
 
-第五版填补功能最后的空白：计算 exception flag。对于浮点乘法，几种 exception flag 的计算方式：
+第五版补上最后一块功能：计算 exception flag。浮点乘法里几种 exception flag 的计算方式如下：
 
-- invalid：运算不合法，那就在 0 乘以无穷或者出现 sNaN 的时候设置 invalid
+- invalid：运算不合法，在 0 乘以无穷或者出现 sNaN 时设置 invalid
 - division by zero：除零，浮点乘法不会出现
-- overflow：结果太大，无法用 normal 表示，那就是 rounding 后的 exp 超出了 eMax
+- overflow：结果太大，无法用 normal 表示，也就是 rounding 后的 exp 超出了 eMax
 - underflow：结果太小，无法用 normal 表示，并且无法精确表示，这个比较复杂：
     - 对于 before rounding，实现起来比较简单，就在 rounding 之前，判断一下 exp，如果 exp 小于 eMin，且 inexact，就设置 underflow
-    - 对于 after rounding，实现起来比较复杂，主要在于标准里要求用 normal 范围来进行 rounding 判断，所以需要重新做一次 rounding 判断，看看它在考虑 rounding 后，exp 还是否小于 eMin 且 inexact
+    - 对于 after rounding，实现起来比较复杂：标准要求按 normal 的精度（指数范围无界）来做 rounding，再判断结果是否 tiny，所以需要重新做一次 rounding，看看考虑 rounding 之后，exp 是否还小于 eMin 且 inexact
 - inexact：结果无法精确表示，也就是说出现了误差，那就看 round bit 和 sticky bit，以及是否 overflow
 
-首先，什么时候，before rounding 和 after rounding 会出现不同的结果呢？例如，计算结果是 `1.11111111 x 2^(eMin - 1)`，对于 before rounding，直接看它的 exp 小于 eMin，此时还满足 inexact，会直接设置 underflow：
+首先，什么时候 before rounding 和 after rounding 会出现不同的结果呢？例如，计算结果是 `1.11111111 x 2^(eMin - 1)`，以 round toward positive 为例，对于 before rounding，直接看它的 exp 小于 eMin，此时还满足 inexact，会直接设置 underflow：
 
 ```
 1.11111111 x 2^(eMin-1)
@@ -1006,7 +1006,7 @@ round toward positive: +1
 inexact: round == 1
 ```
 
-如果是 after rounding，这个数就会 round 到 `1.0 x 2^eMin`，那么 exp 就等于 eMin，不会设置 underflow 了。
+如果是 after rounding，还是以 round toward positive 为例，这个数会 round 到 `1.0 x 2^eMin`，exp 等于 eMin，不会设置 underflow，和 before rounding 的结果就不同了。
 
 接下来是第二个问题：after rounding 模式下，可以直接用计算结果的 exp 和 eMin 比较吗？也不行，下面是一个反例 `1.111111101 x 2^(eMin-1)`：
 
@@ -1017,7 +1017,7 @@ inexact: round == 1
 round to nearest, ties to even: +0
 ```
 
-由于标准里规定了，在考虑 underflow 的时候，要按 normal 的精度来进行 rounding，此时不会设置 underflow。但是，由于计算结果属于 subnormal 范围，在转成 subnormal 的时候，又会 round 到 `1.0 x 2^eMin`：
+标准规定，判断 underflow 时要按 normal 的精度、在指数范围无界的条件下做 rounding：此时结果仍然是 `1.1111111 x 2^(eMin-1)`（小于 2^eMin），所以会设置 underflow。但如果直接看最终结果，情况就不一样了：结果属于 subnormal 范围，转成 subnormal 时会 round 到 `1.0 x 2^eMin`：
 
 ```
 0.1111111101 x 2^eMin
@@ -1026,11 +1026,11 @@ round to nearest, ties to even: +0
 round to nearest, ties to even: +1
 ```
 
-就是这个 1 bit 之差，导致了在 after rounding 模式下，为了计算 underflow，需要重新做一次 rounding mode 处理，而不能直接借用最终的结果。
+就是这个 1 bit 之差，导致了在 after rounding 模式下，为了计算 underflow，需要按 normal 精度重新做一次 rounding，而不能直接借用最终的结果。
 
 下面给出相关代码：
 
-首先是 invalid，就在出现零乘以 infinity 或者 sNaN 的时候设置，其他时候就按更早时候设置的默认值 false：
+首先是 invalid：在出现零乘以 infinity 或者 sNaN 时设置，其他情况保持前面设置的默认值 false：
 
 ```scala
       when(step1.isZeroA) {
@@ -1050,7 +1050,7 @@ round to nearest, ties to even: +1
       }
 ```
 
-division by zero 总是零。
+division by zero 恒为 false。
 
 overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFinite：
 
@@ -1074,7 +1074,7 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
       }
 ```
 
-接下来，就是 after rounding 的处理：如果 exp 小于 eMin - 1，那不可能出现 round 到 normal 范围的可能，直接设置 tiny；只有在 exp 恰好等于 eMin - 1 的时候，需要重新 round 一次，直接用乘积，在重新 normalize 之前：
+接下来是 after rounding 的处理。如果 exp 小于 eMin - 1，无论怎么 round 都不可能到达 normal 范围，直接设置 tiny；如果 exp 大于 eMin - 1，则一定不 tiny；只有当 exp 恰好等于 eMin - 1、且尾数全一时，才可能因进位跨进 normal 范围，这时要按 normal 精度重新 round 一次（直接用 step3 的结果，也就是按 subnormal 重新对齐之前的值）：
 
 ```scala
       // Tininess after rounding.
@@ -1125,7 +1125,7 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
           io.flags.inexact := step4.roundBitAfterShift || step4.stickyBitAfterShift || io.flags.overflow
 ```
 
-最后，综合两种情况下的 underflow：
+最后，把两种情况合起来得到 underflow：
 
 ```scala
           // IEEE 754 raises underflow only for a tiny result that is also
@@ -1137,7 +1137,7 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
           }
 ```
 
-这样，就得到了第五版的浮点乘法单元，他已经实现了所有功能，只是在面积和时序上没有做任何优化。
+这样，就得到了第五版的浮点乘法单元：功能已经全部实现，只是在面积和时序上还没做任何优化。
 
 ## 参考
 
