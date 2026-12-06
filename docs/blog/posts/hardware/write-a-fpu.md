@@ -811,19 +811,19 @@ object FloatFmt {
 
 ### 第四版：给第三版增加 zero/infinity/NaN 支持
 
-接下来，第四版就要增加 zero/inifinity/NaN 支持。在之前的代码里，已经判断了输入的具体类型，为了支持 zero/infinity/NaN，要做的事情就是做一些额外的判断，把几种特殊情况处理一下：
+接下来，第四版增加 zero、infinity 和 NaN 支持。之前的代码里已经判断了输入的类型，要做的事情就是加一些额外的判断，把几种特殊情况处理一下：
 
 1. 涉及到 NaN 的计算，结果都是 qNaN（quiet NaN）
 2. 0 乘以无穷，也是 qNaN
-3. normal/subnormal 乘以无穷，还是无穷
-4. normal/subnormal 乘以零，还是零
+3. normal/subnormal/无穷乘以无穷，还是无穷
+4. normal/subnormal/零乘以零，还是零
 
-此外，还需要处理浮点乘法过程中，exp 超出 eMax（2 * bias）的情况，之前只处理了 subnormal。具体做法也很简单：如果 exp 大于 eMax，那么结果就介于最大可表示的 normal 数（maxFinite，exp 是 2 * bias，man 是全一）和无穷大之间。因此，在不同的 rounding mode 下，会得到不同的结果：
+此外，还需要处理乘法过程中 exp 超出 eMax 的情况（也就是 biased exponent 超过 `2 * bias`），第三版只处理了 subnormal。做法也很简单：如果 rounding 之后的 exp 大于 eMax，说明结果已经超过最大可表示的 normal 数 maxFinite（biased exponent 为 `2 * bias`，man 全一），此时要根据 rounding mode 和结果符号决定最终值：
 
 - round to nearest, ties to even/away：结果都是 infinity
-- round toward positive：算出来是正数，那么结果是 infinity；如果算出来是负数，那就是 -maxFinite
-- round toward negative：算出来是正数，那么结果是 maxFinite；如果算出来是负数，那就是 -infinity
-- round toward zero：正负 maxFinite
+- round toward positive：结果为正时，最终结果是 infinity；结果为负时，是 -maxFinite
+- round toward negative：结果为正时，最终结果是 maxFinite；结果为负时，是 -infinity
+- round toward zero：正负结果都是 maxFinite
 
 做好这些处理即可：
 
@@ -982,7 +982,7 @@ object FloatFmt {
   }
 ```
 
-到这，浮点乘法单元已经基本完成，支持了所有的输入和输出类型，rounding mode，只差 exception flag 的计算了。当然，一些浮点乘法单元还会做 NaN 的 payload propagation，这里就不做了，统一用 canonical qNaN。
+到这里，浮点乘法单元已经基本完成：支持所有输入/输出类型和全部 rounding mode，只差 exception flag 的计算。当然，一些浮点乘法单元还会做 NaN 的 payload propagation，这里就不做了，统一用 canonical qNaN。
 
 ## 参考
 
