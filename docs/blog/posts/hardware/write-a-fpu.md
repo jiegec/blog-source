@@ -53,7 +53,7 @@ Exponent 采用移码，Bias 等于 `2^(eBits-1) - 1`。比如 FP32 的 Bias 就
 - division by zero：除零
 - overflow：结果太大，无法用 normal 表示
 - underflow：结果太小，无法用 normal 表示（一般也把这个条件称为 tiny），并且无法精确表示
-- inexact：结果无法精确表示，也就是说出现了误差，overflow 也算
+- inexact：结果无法精确表示，也就是说出现了误差；出现 overflow 时也算
 
 其中，underflow 的判定因为历史原因有两种不同的做法（即 tininess before/after rounding）：
 
@@ -813,7 +813,7 @@ object FloatFmt {
 
 接下来，第四版增加 zero、infinity 和 NaN 支持。之前的代码里已经判断了输入的类型，要做的事情就是加一些额外的判断，把几种特殊情况处理一下：
 
-1. 涉及到 NaN 的计算，结果都是 qNaN（quiet NaN）
+1. 涉及 NaN 的计算，结果都是 qNaN（quiet NaN）
 2. 0 乘以无穷，也是 qNaN
 3. normal/subnormal/无穷乘以无穷，还是无穷
 4. normal/subnormal/零乘以零，还是零
@@ -996,7 +996,7 @@ object FloatFmt {
     - 对于 after rounding，实现起来比较复杂：标准要求按 normal 的精度（指数范围无界）来做 rounding，再判断结果是否 tiny，所以需要重新做一次 rounding，看看考虑 rounding 之后，exp 是否还小于 eMin 且 inexact
 - inexact：结果无法精确表示，也就是说出现了误差，那就看 round bit 和 sticky bit，以及是否 overflow
 
-首先，什么时候 before rounding 和 after rounding 会出现不同的结果呢？例如，计算结果是 `1.11111111 x 2^(eMin - 1)`，以 round toward positive 为例，对于 before rounding，直接看它的 exp 小于 eMin，此时还满足 inexact，会直接设置 underflow：
+先来看第一个问题：什么时候 before rounding 和 after rounding 会出现不同的结果？例如，计算结果是 `1.11111111 x 2^(eMin - 1)`，以 round toward positive 为例：对于 before rounding，直接看它的 exp 小于 eMin，此时还满足 inexact，会直接设置 underflow：
 
 ```
 1.11111111 x 2^(eMin-1)
@@ -1006,7 +1006,7 @@ round toward positive: +1
 inexact: round == 1
 ```
 
-如果是 after rounding，还是以 round toward positive 为例，这个数会 round 到 `1.0 x 2^eMin`，exp 等于 eMin，不会设置 underflow，和 before rounding 的结果就不同了。
+如果是 after rounding，同样以 round toward positive 为例，这个数会 round 到 `1.0 x 2^eMin`，exp 等于 eMin，不会设置 underflow，和 before rounding 的结论就不同了。
 
 接下来是第二个问题：after rounding 模式下，可以直接用计算结果的 exp 和 eMin 比较吗？也不行，下面是一个反例 `1.111111101 x 2^(eMin-1)`：
 
@@ -1118,7 +1118,7 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
       }
 ```
 
-最后就是 inexact：
+然后是 inexact：
 
 ```scala
           // Inexact when any bit was discarded, or on overflow.
