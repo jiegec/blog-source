@@ -1249,7 +1249,7 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
   }
 ```
 
-第三步，结合前两步的结果：当输入至少有一个是 subnormal 时，把乘积左移，同时调整 exp，这样乘积又回到了上面讨论的两种 case。与此同时，顺带再把第四步里对指数是否属于 subnormal 范围判断提前，放到第三步，从而把范围比较挪到 Mux 前面，即先对两种情况分别做范围比较，再选择比较的结果，进一步缩短关键路径：
+第三步，结合前两步的结果：当输入至少有一个是 subnormal 时，把乘积左移，同时调整 exp，这样乘积又回到了上面讨论的两种 case。另外，把第四步里「指数是否落在 subnormal 范围」的判断提前到第三步：先对两种情况分别做范围比较，再用 Mux 选出结果，从而把比较挪到 Mux 前面，进一步缩短关键路径：
 
 ```scala
   val step3 = prefix("step3") {
@@ -1337,7 +1337,7 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
   }
 ```
 
-这样，第四步直接用第三步计算出来的 `outptuSubnormal` 和 `rightShift` 进行后续的计算：
+这样，第四步直接用第三步算出来的 `outputSubnormal` 和 `rightShift` 做后续计算：
 
 ```scala
   val step4 = prefix("step4") {
@@ -1345,8 +1345,8 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
       // If the exact product is below the normal range, right-shift the
       // mantissa and derive new RS bits.
       //
-      // The shift is eMin - expMulAdj.  Since expAActual >= eMin - mBits,
-      // the shift is at most 2*mBits + bias - 1; all mantissa bits may be
+      // The shift is eMin - expMulAdj.  Since expAUnbiased >= eMin,
+      // the shift is at most mBits + bias - 1; all mantissa bits may be
       // shifted out.
       // resManAfterShift: mBits; expMulAdjAfterShift: SInt(eBits + 1).
       // Supported results: expMulAdjAfterShift in [-bias, eMax]
