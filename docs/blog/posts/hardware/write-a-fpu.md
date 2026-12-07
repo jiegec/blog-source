@@ -1139,6 +1139,19 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
 
 这样，就得到了第五版的浮点乘法单元：功能已经全部实现，只是在面积和时序上还没做任何优化。
 
+### 性能评估
+
+针对 [ASAP7](https://github.com/The-OpenROAD-Project/asap7) TT @ 2GHz 的目标，评估了第五版浮点乘法单元在 FP32 乘法上的面积和延迟，与开源实现 [fudian](https://github.com/OpenXiangShan/fudian/blob/pipeline/src/main/scala/fudian/FMUL.scala) 进行比较：
+
+- 面积：第五版浮点乘法单元是 431 um^2，fudian 是 515 um^2
+- 延迟：第五版浮点乘法单元是 1.16 ns，fudian 是 0.95 ns
+
+可见，fudian 的实现延迟更短，代价是更大的面积。
+
+至于为啥不和 [berkeley-hardfloat](https://github.com/ucb-bar/berkeley-hardfloat) 比，是因为它自己用了 internal recoded 格式，如果从 IEEE 格式开始，转成 internal recoded 格式，进行浮点乘法后，再转回 IEEE，整个过程的面积和延迟肯定都是偏大的，但实际浮点乘法指令又是用 internal recoded 格式的浮点乘法实现的，格式转换是在访存的时候才会发生，所以不好比较。
+
+那么，这 20% 的延迟从哪里来呢？找一下关键路径是：
+
 ## 参考
 
 最后给出一些文档，供实现时参考：
