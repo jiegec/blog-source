@@ -1150,12 +1150,21 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
 
 至于为啥不和 [berkeley-hardfloat](https://github.com/ucb-bar/berkeley-hardfloat) 比，是因为它自己用了 internal recoded 格式，如果从 IEEE 格式开始，转成 internal recoded 格式，进行浮点乘法后，再转回 IEEE，整个过程的面积和延迟肯定都是偏大的，但实际浮点乘法指令又是用 internal recoded 格式的浮点乘法实现的，格式转换是在访存的时候才会发生，所以不好比较。
 
-那么，这 20% 的延迟从哪里来呢？找一下关键路径是：
+那么，比 fudian 多 20% 的延迟从哪里来呢？找一下关键路径是：
 
 1. 统计 subnormal 输入的 leading zero，并左移
 2. (mBits+1) x (mBits+1) 位的乘法器
 3. 重新归一化，乘法结果向右移动
 4. 计算 rounding，得到最终结果
+
+而 fudian 的做法是：
+
+1. 统计 subnormal 输入的 leading zero，但并不左移，直接把两个尾数送进 (mBits+1) x (mBits+1) 的乘法器
+2. 没有直接用 Verilog 的 `*`，而是自己实现了 Booth + CSA 乘法器
+3. 由于第一步没有对齐，就需要在乘积里重新对齐，但此时可以直接用第一步的 leading zero count 结果来估计左移的位数，不需要重新对乘法结果求 leading zero 个数
+4. 这里还用到了一个 trick：各种浮点格式下，subnormal 乘以 subnormal 的结果，都远小于最小的 subnormal，最终结果只能是零或者最小的 subnormal，所以这种情况可以单独处理；那么，只需要考虑一个输入是 normal、另一个输入是 subnormal 的情况，这样就可以简化很多
+
+这样，就把 leading zero 统计从关键路径上去掉了，从串行变成了并行。
 
 ## 参考
 
