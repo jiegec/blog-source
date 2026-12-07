@@ -1249,7 +1249,7 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
   }
 ```
 
-第三步，结合前两步的结果：当输入至少有一个是 subnormal 时，把乘积左移，同时调整 exp，这样乘积又回到了上面讨论的两种 case：
+第三步，结合前两步的结果：当输入至少有一个是 subnormal 时，把乘积左移，同时调整 exp，这样乘积又回到了上面讨论的两种 case。与此同时，顺带再把第四步里对指数是否属于 subnormal 范围判断提前，放到第三步，从而把范围比较挪到 Mux 前面，即先对两种情况分别做范围比较，再选择比较的结果，进一步缩短关键路径：
 
 ```scala
   val step3 = prefix("step3") {
@@ -1299,18 +1299,103 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
       val roundBit = Wire(Bool())
       val stickyBit = Wire(Bool())
 
+      // Compute the subnormal decision and shift amount here, in parallel
+      // with the product normalization.  The subnormal result is provisional
+      // because rounding may still promote it to the smallest normal.
+      val outputSubnormal = Wire(Bool())
+      // Number of right shifts for a subnormal result: eMin - expMulAdj.
+      // Range: [1, mBits + bias - 1] (fp32: [1, 149]).
+      val rightShift = Wire(UInt(fmt.eBits.W))
+
       when(carry) {
         // Product in [2, 4): drop the leading one and keep the next mBits.
         resMan := mulLeftShifted(fmt.mBits * 2, fmt.mBits + 1)
         roundBit := mulLeftShifted(fmt.mBits)
         stickyBit := mulLeftShifted(fmt.mBits - 1, 0).orR
         expMulAdj := expMulAfterLeftShift + 1.S
+        // expMulAdj = expMulAfterLeftShift + 1, so
+        // expMulAdj < eMin  <=>  expMulAfterLeftShift < -bias.
+        outputSubnormal := expMulAfterLeftShift < (-fmt.bias).S
+        // rightShift = eMin - expMulAdj
+        //            = (1 - bias) - (expMulAfterLeftShift + 1)
+        //            = -bias - expMulAfterLeftShift.
+        rightShift := (-fmt.bias.S - expMulAfterLeftShift).asUInt
       }.otherwise {
         // Product in [1, 2): keep the leading one and the next mBits.
         resMan := mulLeftShifted(fmt.mBits * 2 - 1, fmt.mBits)
         roundBit := mulLeftShifted(fmt.mBits - 1)
         stickyBit := mulLeftShifted(fmt.mBits - 2, 0).orR
         expMulAdj := expMulAfterLeftShift
+        // expMulAdj = expMulAfterLeftShift, so
+        // expMulAdj < eMin  <=>  expMulAfterLeftShift < 1 - bias.
+        outputSubnormal := expMulAfterLeftShift < (1 - fmt.bias).S
+        // rightShift = eMin - expMulAdj
+        //            = (1 - bias) - expMulAfterLeftShift.
+        rightShift := ((1 - fmt.bias).S - expMulAfterLeftShift).asUInt
+      }
+    }
+  }
+```
+
+这样，第四步直接用第三步计算出来的 `outptuSubnormal` 和 `rightShift` 进行后续的计算：
+
+```scala
+  val step4 = prefix("step4") {
+    new {
+      // If the exact product is below the normal range, right-shift the
+      // mantissa and derive new RS bits.
+      //
+      // The shift is eMin - expMulAdj.  Since expAActual >= eMin - mBits,
+      // the shift is at most 2*mBits + bias - 1; all mantissa bits may be
+      // shifted out.
+      // resManAfterShift: mBits; expMulAdjAfterShift: SInt(eBits + 1).
+      // Supported results: expMulAdjAfterShift in [-bias, eMax]
+      // (fp32: [-127, 127]).
+      val resManAfterShift = Wire(UInt(fmt.mBits.W))
+      val expMulAdjAfterShift = Wire(SInt((1 + fmt.eBits).W))
+      val roundBitAfterShift = Wire(Bool())
+      val stickyBitAfterShift = Wire(Bool())
+
+      // Set for every exact product below 2^eMin.
+      // This is the tininess-before-rounding candidate used in step6.
+      val tinyAfterShift = WireDefault(false.B)
+
+      // Handle a provisional subnormal result from step3.  Rounding may
+      // still promote it to the smallest normal.
+      when(step3.outputSubnormal) {
+        // Include the implicit leading one; it can become round or sticky.
+        // resManWithLeadingOne: mBits + 1 bits.
+        val resManWithLeadingOne = step3.resMan + (1 << fmt.mBits).U
+        resManAfterShift := resManWithLeadingOne >> step3.rightShift
+
+        // The exact product is below 2^eMin; rounding may still promote it
+        // to the smallest normal.
+        tinyAfterShift := true.B
+
+        // round = mantissa bit (rightShift - 1).
+        roundBitAfterShift := false.B
+        for (i <- 0 until (fmt.mBits + 1)) {
+          when(step3.rightShift === (i + 1).U) {
+            roundBitAfterShift := resManWithLeadingOne(i)
+          }
+        }
+
+        // sticky = old round/sticky | all mantissa bits below round
+        // (index < rightShift - 1).
+        stickyBitAfterShift := step3.stickyBit | step3.roundBit | (Seq
+          .tabulate(fmt.mBits + 1) { i =>
+            Mux(step3.rightShift > (i + 1).U, resManWithLeadingOne(i), false.B)
+          })
+          .reduce(_ || _)
+
+        // A subnormal result uses unbiased exponent -bias (biased field 0).
+        expMulAdjAfterShift := (0 - fmt.bias).S
+      }.otherwise {
+        // Normal result: keep the product and its RS.
+        resManAfterShift := step3.resMan
+        roundBitAfterShift := step3.roundBit
+        stickyBitAfterShift := step3.stickyBit
+        expMulAdjAfterShift := step3.expMulAdj
       }
     }
   }
@@ -1318,10 +1403,10 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
 
 经过这样的优化，重新评估面积和延迟：
 
-- 面积：第六版 435 um^2，第五版 431 um^2（fudian 515 um^2）
-- 延迟：第六版 1.02 ns，第五版 1.16 ns（fudian 0.95 ns）
+- 面积：第六版 439 um^2，第五版 431 um^2（fudian 515 um^2）
+- 延迟：第六版 0.98 ns，第五版 1.16 ns（fudian 0.95 ns）
 
-比第五版快了 0.14 ns，优化效果显著。
+比第五版快了 0.18 ns，优化效果显著，已经很接近 fudian 了。
 
 ## 参考
 
