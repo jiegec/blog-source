@@ -1162,7 +1162,7 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
 1. 统计 subnormal 输入的 leading zero，但并不左移，直接把两个尾数送进 (mBits+1) x (mBits+1) 的乘法器
 2. 没有直接用 Chisel 的 `*`，而是自己实现了 Booth + CSA 乘法器
 3. 由于第一步没有对齐，就需要在乘积里重新对齐，但此时可以直接用第一步的 leading zero 统计结果来推算左移的位数，不需要重新对乘法结果求 leading zero 个数
-4. 这里还用到了一个 trick：各种浮点格式下，subnormal 乘以 subnormal 的结果，都远小于最小的 subnormal，最终结果只能是零或者最小的 subnormal，所以这种情况可以单独处理；那么，只需要考虑一个输入是 normal、另一个输入是 subnormal 的情况，这样就可以简化很多
+4. 这里还用到了一个 trick：各种浮点格式下，subnormal 乘以 subnormal 的结果，都远小于最小的 subnormal，最终结果只能是零或者最小的 subnormal，所以这种情况可以单独处理；那么，至少有一个输入是 normal，这样就可以简化很多
 
 这样，就把 leading zero 统计从关键路径上去掉了，从串行变成了并行。
 
