@@ -222,9 +222,9 @@ object FloatFmt {
       // Normalize the product into [1, 2).
       //
       // If the product is in [2, 4), the carry bit is set: shift right by one
-      // (dropping the low bit is exact for RTZ) and increment the exponent.
+      // (dropping the low bit is okay for RTZ) and increment the exponent.
       //
-      // Example with mBits = 2: 1.1b * 1.1b = 10.01b.
+      // Example with mBits = 2: 1.10b * 1.10b = 10.01b.
       // mul = 0b110 * 0b110 = 0b100100, carry = mul[5] = 1,
       // mulAdj = mul[5:1] = 0b10010, expMulAdj = expMul + 1.
       val carry = step2.mul(fmt.mBits * 2 + 1)
@@ -243,7 +243,7 @@ object FloatFmt {
       // RTZ: drop the leading one and all bits below the result mantissa.
       // resMan is mBits, mulAdj[2*mBits - 1 : mBits].
       //
-      // Example with mBits = 2: 1.1b * 1.0b = 1.1b.
+      // Example with mBits = 2: 1.10b * 1.00b = 1.10b.
       // mul = 0b11000, so resMan = mulAdj[3:2] = 0b10.
       val resMan = mulAdj(fmt.mBits * 2 - 1, fmt.mBits)
     }
