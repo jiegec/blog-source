@@ -1141,7 +1141,7 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
 
 ### 性能评估
 
-针对 [ASAP7](https://github.com/The-OpenROAD-Project/asap7) TT @ 2GHz 的目标，评估了第五版浮点乘法单元在 FP32 乘法上的面积和延迟，与开源实现 [fudian](https://github.com/OpenXiangShan/fudian/blob/pipeline/src/main/scala/fudian/FMUL.scala) 进行比较：
+针对 [ASAP7](https://github.com/The-OpenROAD-Project/asap7) TT @ 2GHz 的目标，评估了第五版浮点乘法单元在 FP32 乘法上的面积和延迟（不考虑 pipeline，纯组合逻辑），与开源实现 [fudian](https://github.com/OpenXiangShan/fudian/blob/pipeline/src/main/scala/fudian/FMUL.scala) 进行比较：
 
 - 面积：第五版浮点乘法单元是 431 um^2，fudian 是 515 um^2
 - 延迟：第五版浮点乘法单元是 1.16 ns，fudian 是 0.95 ns
