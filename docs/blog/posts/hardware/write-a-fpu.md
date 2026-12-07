@@ -1168,9 +1168,9 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
 
 ### 第六版：把 leading zero 计数从第五版的关键路径拿走
 
-接下来就来做这个优化：在做乘法之前，不要把 subnormal 规格化，而只是记录 leading zero count。然后，计算出乘法结果后，再对乘法结果进行左移，这样 leading zero count 的逻辑就不在关键路径上，和乘法是同时进行的。
+接下来做这个优化：乘法之前不把 subnormal 规格化，只记录 leading zero count；算出乘积后，再对乘积左移。这样 leading zero count 的逻辑就不在关键路径上，可以和乘法并行。
 
-首先来看第一步的改动，去掉了规格化的步骤，只留下了 leading zero count。根据上面的讨论，因为 subnormal x subnormal 太小，所以实际上只需要考虑 normal x subnormal 的情况，因此只需要做一次 leading zero count，谁是 subnormal 就数谁的：
+先看第一步的改动：去掉规格化步骤，只保留 leading zero count。根据上面的讨论，subnormal x subnormal 的结果太小，实际只需要考虑 normal x subnormal，因此只做一次 leading zero count，谁是 subnormal 就数谁：
 
 ```scala
   val step1 = prefix("step1") {
@@ -1233,7 +1233,7 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
   }
 ```
 
-接着，在第二步里，因为此时的乘积并没有规格化，所以乘积的指数的位数只需要是 eBits + 1 位：
+接着看第二步：此时乘积还没有规格化，指数的位数只需要 eBits + 1 位：
 
 ```scala
   val step2 = prefix("step2") {
@@ -1249,7 +1249,7 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
   }
 ```
 
-在第三步里，结合前两步的计算结果，当输入至少有一个 subnormal 的时候，把乘积向左移，同时挑战 exp，那么乘积又回到了上面讨论的两种 case 上：
+第三步，结合前两步的结果：当输入至少有一个是 subnormal 时，把乘积左移，同时调整 exp，这样乘积又回到了上面讨论的两种 case：
 
 ```scala
   val step3 = prefix("step3") {
@@ -1274,7 +1274,7 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
         expMulAfterLeftShift := step2.expMul
       }
 
-      // Next, normalize the product from [1, 4) to [2, 4).  If the product
+      // Next, normalize the product from [1, 4) to [1, 2).  If the product
       // is in [2, 4), carry is set: shift right by one and increment the
       // exponent.  If it is in [1, 2), the exponent is unchanged.
       // Example with mBits = 2: 1.1b * 1.1b = 10.01b.
@@ -1318,10 +1318,10 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
 
 经过这样的优化，重新评估面积和延迟：
 
-- 面积：V6 435 um^2 vs V5 431 um^2（fudian 515 um^2）
-- 延迟：V6 1.02ns vs V5 1.16 ns（fudian 0.95 ns）
+- 面积：第六版 435 um^2，第五版 431 um^2（fudian 515 um^2）
+- 延迟：第六版 1.02 ns，第五版 1.16 ns（fudian 0.95 ns）
 
-可见找回了很多的延迟，优化效果显著。
+比第五版快了 0.14 ns，优化效果显著。
 
 ## 参考
 
