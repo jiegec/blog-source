@@ -64,9 +64,7 @@ Exponent 采用移码，Bias 等于 `2^(eBits-1) - 1`。比如 FP32 的 Bias 就
 
 到这里，背景知识就介绍得差不多了，接下来开始动手实现浮点乘法单元。
 
-## 浮点乘法
-
-### 原理
+## 浮点乘法原理
 
 先分析一下浮点乘法要做什么。从最简单的情况开始：两个 normal 浮点数相乘，以 bf16 为例，可以写成：
 
@@ -108,7 +106,7 @@ c.ccccccccccccccc x 2^(expA+B+1)
 
 所以核心是：先看被舍去部分的最高位，判断它小于还是大于等于 1/2；再看其余位是否全为零，从而判断是否恰好等于 1/2。两个 Case 被舍去的部分不同，需要判断的位也就不同。
 
-### 第一版：仅支持 normal 浮点和 round toward zero
+## 第一版：仅支持 normal 浮点和 round toward zero
 
 接下来用 Chisel 语言编写第一版浮点乘法单元。这一版非常简单：只接受 normal 范围的输入，假设结果仍在 normal 范围内，只实现 round toward zero 模式，也不计算 flags。要做的事情是：
 
@@ -278,7 +276,7 @@ object FloatFmt {
 
 这样，第一版浮点乘法单元就完成了。
 
-### 第二版：给第一版增加 rounding mode 支持
+## 第二版：给第一版增加 rounding mode 支持
 
 接下来进入第二版：在第一版的基础上，增加 rounding mode 支持。
 
@@ -493,7 +491,7 @@ object FloatFmt {
 
 这样，第二版就完成了：在第一版的基础上，支持了全部五种 rounding mode。
 
-### 第三版：给第二版增加 subnormal 支持
+## 第三版：给第二版增加 subnormal 支持
 
 前两个版本都只支持 normal 浮点数。第三版引入 subnormal 支持。subnormal 的特点是 exp 固定为 eMin，也就是 1 - bias，尾数没有隐含的一，而是 `0.Man`。为了支持 subnormal，首先要检测输入的类型：
 
@@ -809,7 +807,7 @@ object FloatFmt {
 
 至此，浮点乘法单元的主要逻辑已经完成：支持 normal/subnormal 的输入和输出，以及全部五种 rounding mode。
 
-### 第四版：给第三版增加 zero/infinity/NaN 支持
+## 第四版：给第三版增加 zero/infinity/NaN 支持
 
 接下来，第四版增加 zero、infinity 和 NaN 支持。之前的代码里已经判断了输入的类型，要做的事情就是加一些额外的判断，把几种特殊情况处理一下：
 
@@ -984,7 +982,7 @@ object FloatFmt {
 
 到这里，浮点乘法单元已经基本完成：支持所有输入/输出类型和全部 rounding mode，只差 exception flag 的计算。当然，一些浮点乘法单元还会做 NaN 的 payload propagation，这里就不做了，统一用 canonical qNaN。
 
-### 第五版：给第四版增加 exception flag 支持
+## 第五版：给第四版增加 exception flag 支持
 
 第五版补上最后一块功能：计算 exception flag。浮点乘法里几种 exception flag 的计算方式如下：
 
@@ -1139,7 +1137,7 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
 
 这样，就得到了第五版的浮点乘法单元：功能已经全部实现，只是在面积和时序上还没做任何优化。
 
-### 性能评估
+## 性能评估
 
 在 [ASAP7](https://github.com/The-OpenROAD-Project/asap7) TT、2GHz 目标下，评估了第五版浮点乘法单元做 FP32 乘法时的面积和延迟（纯组合逻辑，不考虑 pipeline），并与开源实现 [fudian](https://github.com/OpenXiangShan/fudian/blob/pipeline/src/main/scala/fudian/FMUL.scala) 对比：
 
@@ -1166,7 +1164,7 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
 
 这样，就把 leading zero 统计从关键路径上去掉了，从串行变成了并行。
 
-### 第六版：把 leading zero 计数从第五版的关键路径拿走
+## 第六版：把 leading zero 计数从第五版的关键路径拿走
 
 接下来做这个优化：乘法之前不把 subnormal 规格化，只记录 leading zero count；算出乘积后，再对乘积左移。这样 leading zero count 的逻辑就不在关键路径上，可以和乘法并行。
 
@@ -1407,6 +1405,10 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
 - 延迟：第六版 0.98 ns，第五版 1.16 ns（fudian 0.95 ns）
 
 比第五版快了 0.18 ns，优化效果显著，已经很接近 fudian 了。
+
+## 小结
+
+到这里，动手写 FPU 的第一篇博客就结束了，通过六个版本的迭代，顺利写出来了一个 IEEE-754 的浮点乘法单元，虽然浮点乘法单元已经算是 FPU 里比较简单的部分了，但需要考虑各种 corner case 以及时序优化，还是有一定的开发难度，希望通过这篇博客的学习，让你能够理解计算机里浮点数的运算都是怎样实现的。
 
 ## 参考
 
