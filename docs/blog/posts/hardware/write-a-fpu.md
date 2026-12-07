@@ -1166,6 +1166,163 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
 
 这样，就把 leading zero 统计从关键路径上去掉了，从串行变成了并行。
 
+### 第六版：把 leading zero 计数从第五版的关键路径拿走
+
+接下来就来做这个优化：在做乘法之前，不要把 subnormal 规格化，而只是记录 leading zero count。然后，计算出乘法结果后，再对乘法结果进行左移，这样 leading zero count 的逻辑就不在关键路径上，和乘法是同时进行的。
+
+首先来看第一步的改动，去掉了规格化的步骤，只留下了 leading zero count。根据上面的讨论，因为 subnormal x subnormal 太小，所以实际上只需要考虑 normal x subnormal 的情况，因此只需要做一次 leading zero count，谁是 subnormal 就数谁的：
+
+```scala
+  val step1 = prefix("step1") {
+    new {
+      // Split the operands into sign, exponent, and mantissa.
+      val (signA, expA, manA) = fmt.decompose(io.a)
+      val (signB, expB, manB) = fmt.decompose(io.b)
+
+      // Classify the operands; special values are selected in step 6.
+      val (isZeroA, isSubnormalA, isInfA, isNaNA, isQNaNA, isSNaNA) =
+        fmt.classify(expA, manA)
+      val (isZeroB, isSubnormalB, isInfB, isNaNB, isQNaNB, isSNaNB) =
+        fmt.classify(expB, manB)
+
+      // Convert the exponent field to an unbiased exponent.  Subnormals use
+      // eMin = 1 - bias.
+      // expAUnbiased/expBUnbiased: SInt(eBits); normal inputs use
+      // [eMin, eMax].
+      val expAUnbiased =
+        Mux(
+          isSubnormalA,
+          1.S(fmt.eBits.W) - fmt.bias.S,
+          expA.asSInt - fmt.bias.S
+        )
+      val expBUnbiased =
+        Mux(
+          isSubnormalB,
+          1.S(fmt.eBits.W) - fmt.bias.S,
+          expB.asSInt - fmt.bias.S
+        )
+
+      // Select the subnormal mantissa whose leading zeros determine the
+      // exponent correction.  If both operands are subnormal, the result is
+      // already known to be zero or the smallest subnormal, so one operand is
+      // sufficient for the main datapath.  manSubnormal is mBits wide.
+      val manSubnormal = Mux(isSubnormalA, manA, manB)
+      // manLeftShift is the number of left shifts needed to move the highest
+      // set bit of manSubnormal to bit mBits.  The same value is subtracted
+      // from the product exponent after the product is shifted left.
+      val manLeftShift = WireInit(0.U(log2Ceil(fmt.mBits + 1).W))
+      for (i <- 0 until fmt.mBits) {
+        when(manSubnormal(i) === 1.U) {
+          // The last matching assignment wins, so the highest set bit
+          // determines the shift: bit i moves to bit mBits after shifting by
+          // mBits - i.
+          manLeftShift := (fmt.mBits - i).U
+        }
+      }
+
+      // Keep the subnormal mantissa unnormalized; for normal inputs, restore
+      // the hidden leading one.  manAActual is mBits + 1 bits wide.
+      val manAActual =
+        Mux(isSubnormalA, manA, manA + (1 << fmt.mBits).U)
+      val manBActual =
+        Mux(isSubnormalB, manB, manB + (1 << fmt.mBits).U)
+
+      // Result sign.
+      val resSign = signA ^ signB
+    }
+  }
+```
+
+接着，在第二步里，因为此时的乘积并没有规格化，所以乘积的指数的位数只需要是 eBits + 1 位：
+
+```scala
+  val step2 = prefix("step2") {
+    new {
+      // Multiply the mantissas (including the hidden one).  mul is 2 * mBits +
+      // 2 bits wide and lies in [2^mBits, 2^(2*mBits + 2)).
+      val mul = step1.manAActual * step1.manBActual
+      // Unbiased product exponent.  Both unbiased exponents are eBits wide;
+      // use +& to preserve the extra carry bit.
+      val expMul = Wire(SInt((fmt.eBits + 1).W))
+      expMul := step1.expAUnbiased +& step1.expBUnbiased
+    }
+  }
+```
+
+在第三步里，结合前两步的计算结果，当输入至少有一个 subnormal 的时候，把乘积向左移，同时挑战 exp，那么乘积又回到了上面讨论的两种 case 上：
+
+```scala
+  val step3 = prefix("step3") {
+    new {
+      // Normal x normal: the product is in [1, 4) x 2^(expA + expB).
+      // Normal x subnormal: the unnormalized subnormal significand scales the
+      // product down by 2^manLeftShift, so the product is shifted left by
+      // manLeftShift and the exponent is corrected by the same amount.
+      val mulLeftShifted = Wire(UInt((fmt.mBits * 2 + 2).W))
+      // A normal x subnormal product can be as small as
+      // 2^(2*eMin - mBits), so keep one extra exponent bit.
+      val expMulAfterLeftShift = Wire(SInt((fmt.eBits + 2).W))
+      when(step1.isSubnormalA || step1.isSubnormalB) {
+        mulLeftShifted := step2.mul << step1.manLeftShift
+        // manLeftShift is unsigned; zero-extend it before converting to
+        // SInt so the shift amount is treated as a positive value.
+        expMulAfterLeftShift := step2.expMul -% step1.manLeftShift
+          .pad(fmt.eBits + 2)
+          .asSInt
+      }.otherwise {
+        mulLeftShifted := step2.mul
+        expMulAfterLeftShift := step2.expMul
+      }
+
+      // Next, normalize the product from [1, 4) to [2, 4).  If the product
+      // is in [2, 4), carry is set: shift right by one and increment the
+      // exponent.  If it is in [1, 2), the exponent is unchanged.
+      // Example with mBits = 2: 1.1b * 1.1b = 10.01b.
+      // mul = 0b110 * 0b110 = 0b100100, carry = mul[5] = 1,
+      // expMulAdj = expMul + 1.
+
+      val carry = mulLeftShifted(fmt.mBits * 2 + 1)
+      // resMan: mBits, without the implicit leading one.
+      val resMan = Wire(UInt(fmt.mBits.W))
+      // expMulAdj: SInt(eBits + 2).  Normal x normal products use
+      // [2*eMin, 2*eMax + 1]; normal x subnormal products extend the low end
+      // to 2*eMin - mBits.
+      val expMulAdj = Wire(SInt((fmt.eBits + 2).W))
+
+      // RS: roundBit is the first discarded bit (1/2 LSB); stickyBit is the
+      // OR of all remaining discarded bits.  This is sufficient for all five
+      // rounding modes.
+      // carry == 1: resMan = mul[2*mBits : mBits+1] (mBits bits),
+      //             round = mul[mBits], sticky = mul[mBits-1 : 0].orR.
+      // carry == 0: resMan = mul[2*mBits-1 : mBits] (mBits bits),
+      //             round = mul[mBits-1], sticky = mul[mBits-2 : 0].orR.
+      val roundBit = Wire(Bool())
+      val stickyBit = Wire(Bool())
+
+      when(carry) {
+        // Product in [2, 4): drop the leading one and keep the next mBits.
+        resMan := mulLeftShifted(fmt.mBits * 2, fmt.mBits + 1)
+        roundBit := mulLeftShifted(fmt.mBits)
+        stickyBit := mulLeftShifted(fmt.mBits - 1, 0).orR
+        expMulAdj := expMulAfterLeftShift + 1.S
+      }.otherwise {
+        // Product in [1, 2): keep the leading one and the next mBits.
+        resMan := mulLeftShifted(fmt.mBits * 2 - 1, fmt.mBits)
+        roundBit := mulLeftShifted(fmt.mBits - 1)
+        stickyBit := mulLeftShifted(fmt.mBits - 2, 0).orR
+        expMulAdj := expMulAfterLeftShift
+      }
+    }
+  }
+```
+
+经过这样的优化，重新评估面积和延迟：
+
+- 面积：V6 435 um^2 vs V5 431 um^2（fudian 515 um^2）
+- 延迟：V6 1.02ns vs V5 1.16 ns（fudian 0.95 ns）
+
+可见找回了很多的延迟，优化效果显著。
+
 ## 参考
 
 最后给出一些文档，供实现时参考：
