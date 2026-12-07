@@ -1137,7 +1137,7 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
 
 这样，就得到了第五版的浮点乘法单元：功能已经全部实现，只是在面积和时序上还没做任何优化。
 
-## 性能评估
+## 性能评估：第五版 vs fudian
 
 在 [ASAP7](https://github.com/The-OpenROAD-Project/asap7) TT、2GHz 目标下，评估了第五版浮点乘法单元做 FP32 乘法时的面积和延迟（纯组合逻辑，不考虑 pipeline），并与开源实现 [fudian](https://github.com/OpenXiangShan/fudian/blob/pipeline/src/main/scala/fudian/FMUL.scala) 对比：
 
@@ -1408,7 +1408,7 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
 
 ## 小结
 
-到这里，动手写 FPU 的第一篇博客就结束了，通过六个版本的迭代，顺利写出来了一个 IEEE-754 的浮点乘法单元，虽然浮点乘法单元已经算是 FPU 里比较简单的部分了，但需要考虑各种 corner case 以及时序优化，还是有一定的开发难度，希望通过这篇博客的学习，让你能够理解计算机里浮点数的运算都是怎样实现的。
+到这里，这篇《动手写一个 FPU（1）》就结束了。经过六个版本的迭代，最终写出了一个符合 IEEE 754 的浮点乘法单元。虽然浮点乘法单元算是 FPU 里比较简单的部件，但需要考虑各种 corner case 和时序优化，还是有一定开发难度的。希望通过这篇博客，你能理解计算机里的浮点运算是怎样实现的。
 
 ## 参考
 
