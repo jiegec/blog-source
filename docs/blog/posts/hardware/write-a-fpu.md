@@ -1152,6 +1152,11 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
 
 那么，这 20% 的延迟从哪里来呢？找一下关键路径是：
 
+1. 统计 subnormal 输入的 leading zero，并左移
+2. (mBits+1) x (mBits+1) 位的乘法器
+3. 重新归一化，乘法结果向右移动
+4. 计算 rounding，得到最终结果
+
 ## 参考
 
 最后给出一些文档，供实现时参考：
