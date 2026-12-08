@@ -1141,8 +1141,8 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
 
 在 [ASAP7](https://github.com/The-OpenROAD-Project/asap7) TT、2GHz 目标下，评估了第五版浮点乘法单元做 FP32 乘法时的面积和延迟（纯组合逻辑，不考虑 pipeline），并与开源实现 [fudian](https://github.com/OpenXiangShan/fudian/blob/pipeline/src/main/scala/fudian/FMUL.scala) 对比：
 
-- 面积：431 um^2（fudian 515 um^2）
-- 延迟：1.16 ns（fudian 0.95 ns）
+- 面积：431 um^2（fudian 481 um^2）
+- 延迟：1.16 ns（fudian 0.98 ns）
 
 可见，fudian 的实现延迟更短，代价是更大的面积。
 
@@ -1401,10 +1401,10 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
 
 经过这样的优化，重新评估面积和延迟：
 
-- 面积：第六版 439 um^2，第五版 431 um^2（fudian 515 um^2）
-- 延迟：第六版 0.98 ns，第五版 1.16 ns（fudian 0.95 ns）
+- 面积：第六版 439 um^2，第五版 431 um^2（fudian 481 um^2）
+- 延迟：第六版 0.98 ns，第五版 1.16 ns（fudian 0.98 ns）
 
-比第五版快了 0.18 ns，优化效果显著，已经很接近 fudian 了。
+比第五版快了 0.18 ns，优化效果显著，和 fudian 打平。
 
 ## 小结
 
