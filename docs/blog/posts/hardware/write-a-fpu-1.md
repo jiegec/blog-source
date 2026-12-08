@@ -425,7 +425,7 @@ object FloatFmt {
       // Decide whether to increment the truncated mantissa.  The increment can
       // carry into the exponent; the bit shifted out during normalization is
       // already included in the RS bits above.
-      val increment = FMul.roundingLogic(
+      val increment = Common.roundingLogic(
         io.roundingMode,
         step1.resSign,
         step3.roundBit,
@@ -731,7 +731,7 @@ object FloatFmt {
       // Decide whether to increment the truncated mantissa.  The increment can
       // carry into the exponent; bits shifted out by the subnormal adjustment
       // are already reflected in the RS bits.
-      val increment = FMul.roundingLogic(
+      val increment = Common.roundingLogic(
         io.roundingMode,
         step1.resSign,
         step4.roundBitAfterShift,
@@ -1096,7 +1096,7 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
         when(step3.resMan === ((1 << fmt.mBits) - 1).U) {
           // Recompute the increment from step3 RS at normal precision.
           // This is the rounding that can cross into the smallest normal.
-          val incrementForTiny = FMul.roundingLogic(
+          val incrementForTiny = Common.roundingLogic(
             io.roundingMode,
             step1.resSign,
             step3.roundBit,
