@@ -1247,7 +1247,83 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
   }
 ```
 
-第三步，结合前两步的结果：当输入至少有一个是 subnormal 时，把乘积左移，同时调整 exp，这样乘积又回到了上面讨论的两种 case。另外，把第四步里「指数是否落在 subnormal 范围」的判断提前到第三步：先对两种情况分别做范围比较，再用 Mux 选出结果，从而把比较挪到 Mux 前面，进一步缩短关键路径：
+第三步，结合前两步的结果：当输入至少有一个是 subnormal 时，把乘积左移，同时调整 exp，这样乘积又回到了上面讨论的两种 case：
+
+```scala
+  val step3 = prefix("step3") {
+    new {
+      // Normal x normal: the product is in [1, 4) x 2^(expA + expB).
+      // Normal x subnormal: the unnormalized subnormal significand scales the
+      // product down by 2^manLeftShift, so the product is shifted left by
+      // manLeftShift and the exponent is corrected by the same amount.
+      val mulLeftShifted = Wire(UInt((fmt.mBits * 2 + 2).W))
+      // A normal x subnormal product can be as small as
+      // 2^(2*eMin - mBits), so keep one extra exponent bit.
+      val expMulAfterLeftShift = Wire(SInt((fmt.eBits + 2).W))
+      when(step1.isSubnormalA || step1.isSubnormalB) {
+        mulLeftShifted := step2.mul << step1.manLeftShift
+        // manLeftShift is unsigned; zero-extend it before converting to
+        // SInt so the shift amount is treated as a positive value.
+        expMulAfterLeftShift := step2.expMul -% step1.manLeftShift
+          .pad(fmt.eBits + 2)
+          .asSInt
+      }.otherwise {
+        mulLeftShifted := step2.mul
+        expMulAfterLeftShift := step2.expMul
+      }
+
+      // Next, normalize the product from [1, 4) to [1, 2).  If the product
+      // is in [2, 4), carry is set: shift right by one and increment the
+      // exponent.  If it is in [1, 2), the exponent is unchanged.
+      // Example with mBits = 2: 1.1b * 1.1b = 10.01b.
+      // mul = 0b110 * 0b110 = 0b100100, carry = mul[5] = 1,
+      // expMulAdj = expMul + 1.
+
+      val carry = mulLeftShifted(fmt.mBits * 2 + 1)
+      // resMan: mBits, without the implicit leading one.
+      val resMan = Wire(UInt(fmt.mBits.W))
+      // expMulAdj: SInt(eBits + 2).  Normal x normal products use
+      // [2*eMin, 2*eMax + 1]; normal x subnormal products extend the low end
+      // to 2*eMin - mBits.
+      val expMulAdj = Wire(SInt((fmt.eBits + 2).W))
+
+      // RS: roundBit is the first discarded bit (1/2 LSB); stickyBit is the
+      // OR of all remaining discarded bits.  This is sufficient for all five
+      // rounding modes.
+      // carry == 1: resMan = mul[2*mBits : mBits+1] (mBits bits),
+      //             round = mul[mBits], sticky = mul[mBits-1 : 0].orR.
+      // carry == 0: resMan = mul[2*mBits-1 : mBits] (mBits bits),
+      //             round = mul[mBits-1], sticky = mul[mBits-2 : 0].orR.
+      val roundBit = Wire(Bool())
+      val stickyBit = Wire(Bool())
+
+      when(carry) {
+        // Product in [2, 4): drop the leading one and keep the next mBits.
+        resMan := mulLeftShifted(fmt.mBits * 2, fmt.mBits + 1)
+        roundBit := mulLeftShifted(fmt.mBits)
+        stickyBit := mulLeftShifted(fmt.mBits - 1, 0).orR
+        expMulAdj := expMulAfterLeftShift + 1.S
+      }.otherwise {
+        // Product in [1, 2): keep the leading one and the next mBits.
+        resMan := mulLeftShifted(fmt.mBits * 2 - 1, fmt.mBits)
+        roundBit := mulLeftShifted(fmt.mBits - 1)
+        stickyBit := mulLeftShifted(fmt.mBits - 2, 0).orR
+        expMulAdj := expMulAfterLeftShift
+      }
+    }
+  }
+```
+
+经过这样的优化，重新评估面积和延迟：
+
+- 面积：第六版 435 um^2，第五版 431 um^2（fudian 481 um^2）
+- 延迟：第六版 1.02 ns，第五版 1.16 ns（fudian 0.98 ns）
+
+比第五版快了 0.14 ns，优化效果显著，接近 fudian 的水平。
+
+## 第七版：把指数范围判断逻辑提前到 Mux 之前
+
+为了进一步优化时序，把第四步里「指数是否落在 subnormal 范围」（`outputSubnormal`）的判断和左移位数（`rightShift`）提前到第三步：先对两种情况分别做范围比较，再用 Mux 选出结果，从而把比较挪到 Mux 前面，进一步缩短关键路径：
 
 ```scala
   val step3 = prefix("step3") {
@@ -1401,14 +1477,14 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
 
 经过这样的优化，重新评估面积和延迟：
 
-- 面积：第六版 439 um^2，第五版 431 um^2（fudian 481 um^2）
-- 延迟：第六版 0.98 ns，第五版 1.16 ns（fudian 0.98 ns）
+- 面积：第七版 439 um^2，第六版 435 um^2，第五版 431 um^2（fudian 481 um^2）
+- 延迟：第七版 0.98 ns，第六版 1.02 ns，第五版 1.16 ns（fudian 0.98 ns）
 
-比第五版快了 0.18 ns，优化效果显著，和 fudian 打平。
+最终延迟和 fudian 打平。
 
 ## 小结
 
-到这里，这篇《动手写一个 FPU（1）》就结束了。经过六个版本的迭代，最终写出了一个符合 IEEE 754 的浮点乘法单元。虽然浮点乘法单元算是 FPU 里比较简单的部件，但需要考虑各种 corner case 和时序优化，还是有一定开发难度的。希望通过这篇博客，你能理解计算机里的浮点运算是怎样实现的。
+到这里，这篇《动手写一个 FPU（1）》就结束了。经过七个版本的迭代，最终写出了一个符合 IEEE 754 的浮点乘法单元。虽然浮点乘法单元算是 FPU 里比较简单的部件，但需要考虑各种 corner case 和时序优化，还是有一定开发难度的。希望通过这篇博客，你能理解计算机里的浮点运算是怎样实现的。
 
 ## 参考
 
