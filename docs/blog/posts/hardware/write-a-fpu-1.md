@@ -1314,6 +1314,8 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
   }
 ```
 
+第四步到第六步和第五版相同，这里不再重复。
+
 经过这样的优化，重新评估面积和延迟：
 
 - 面积：第六版 435 um^2，第五版 431 um^2（fudian 481 um^2）
@@ -1323,7 +1325,7 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
 
 ## 第七版：把指数范围判断逻辑提前到 Mux 之前
 
-为了进一步优化时序，把第四步里「指数是否落在 subnormal 范围」（`outputSubnormal`）的判断和左移位数（`rightShift`）提前到第三步：先对两种情况分别做范围比较，再用 Mux 选出结果，从而把比较挪到 Mux 前面，进一步缩短关键路径：
+为了进一步优化时序，把第四步里「指数是否落在 subnormal 范围」（`outputSubnormal`）的判断和右移位数（`rightShift`）提前到第三步：先对两种情况分别做范围比较，再用 Mux 选出结果，从而把比较挪到 Mux 前面，进一步缩短关键路径：
 
 ```scala
   val step3 = prefix("step3") {
