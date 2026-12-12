@@ -7,7 +7,7 @@ categories:
     - hardware
 ---
 
-# 动手写一个 FPU（1）
+# 动手写一个 FPU（1）：浮点乘法单元
 
 ## 前言
 
