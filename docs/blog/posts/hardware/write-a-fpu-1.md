@@ -1482,26 +1482,67 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
 - 面积：第七版 439 um^2，第六版 435 um^2，第五版 431 um^2（fudian 481 um^2）
 - 延迟：第七版 0.98 ns，第六版 1.02 ns，第五版 1.16 ns（fudian 0.98 ns）
 
-最终延迟和 fudian 打平。当然，这只是当前设定（工艺库、频率）下的结论；换个工艺库，结论可能就完全不同。这里主要展示优化延迟的思路。
+最终延迟和 fudian 打平。
 
-以下是各版本在不同浮点格式下的面积和延迟：
+## 第八版：减少指数的 bias 计算
 
-|                   | V5   | V6   | V7   | fudian |
-|-------------------|------|------|------|--------|
-| bf16 Latency (ns) | 0.81 | 0.74 | 0.71 | 0.66   |
-| bf16 Area (um^2)  | 124  | 118  | 118  | 131    |
-| fp16 Latency (ns) | 0.87 | 0.80 | 0.77 | 0.74   |
-| fp16 Area (um^2)  | 143  | 144  | 146  | 161    |
-| tf32 Latency (ns) | 0.94 | 0.82 | 0.81 | 0.75   |
-| tf32 Area (um^2)  | 148  | 162  | 156  | 172    |
-| fp32 Latency (ns) | 1.16 | 1.02 | 0.98 | 0.98   |
-| fp32 Area (um^2)  | 431  | 435  | 439  | 481    |
+在前面七个版本，指数都被还原为原始数值，即不带 bias 的形式，这样，在开头先要减去一个 bias，最后在输出浮点的时候，又得把 bias 加回来。这样一来一回，就会浪费一些时间。因此，第八版让中间的指数表示也带有一个 bias，这样输出的时候就不需要再加 bias 了，只需要在对两个指数求和的时候，减去一个 bias，然后调整一下中间的各种指数的比较和计算，按带 bias 的约定来计算即可。
 
-能看出来的趋势是：在功能一致的前提下，V5 到 V7 的延迟在稳步下降，有时也会付出一定的面积代价；不同格式下和 fudian 的差距不太一样，也还有优化空间。
+第一步，首先计算带 bias 的指数，这时需要特判一下 subnormal。为了进一步优化时序，考虑到 subnormal 对应的 exp 字段是 0，但实际 biased exponent 就是 1，直接把 Mux 改成一个加法，同时因为 zero 在最后单独特判了，这里只需要判断 exp 自带是否为 0 即可，而不需要再判断 man 从而判断是 subnormal 还是 zero：
+
+```scala
+      // Biased exponent of the operand: its exponent field, except that a
+      // subnormal uses eMin = 1 - bias, whose biased value is 1.
+      // expABiased/expBBiased: UInt(eBits); range [0, 2 * bias] (0 only for a
+      // zero operand, whose datapath result is never used).
+      val isSubnormalOrZeroA = expA === 0.U
+      val isSubnormalOrZeroB = expB === 0.U
+      val expABiased = expA + isSubnormalOrZeroA
+      val expBBiased = expB + isSubnormalOrZeroB
+```
+
+一个类似的优化是，既然 normal 的 mantissa 需要补上 leading one，那就把 !subnormal 补充到最高位上：
+
+```scala
+      val manAActual = Cat(!isSubnormalOrZeroA, manA)
+      val manBActual = Cat(!isSubnormalOrZeroB, manB)
+```
+
+这样就免去了加法和 mux。
+
+接下来，在第二步里，计算指数之和时，对两个带 bias 的指数加法后再减去 bias：
+
+```scala
+      // Biased product exponent.  Both biased exponents are eBits wide;
+      // use +& to preserve the extra carry bit. Subtract bias to drop the extra bias added.
+      // So expMul is bias larger than the actual exponent.
+      // range: [2 - bias, 3 * bias]
+      val expMul = Wire(SInt((fmt.eBits + 2).W))
+      expMul := (step1.expABiased +& step1.expBBiased)
+        .pad(fmt.eBits + 2)
+        .asSInt - fmt.bias.S
+```
+
+剩下的代码基本就是按照指数带 bias 做了一些调整，这里不再赘述。最后输出的时候，就不再需要加 bias 了。
+
+得到第八版后，以下是各版本在不同浮点格式下的面积和延迟：
+
+|                   | V5   | V6   | V7   | V8   | fudian |
+|-------------------|------|------|------|------|--------|
+| bf16 Latency (ns) | 0.81 | 0.74 | 0.71 | 0.66 | 0.66   |
+| bf16 Area (um^2)  | 124  | 118  | 118  | 122  | 131    |
+| fp16 Latency (ns) | 0.87 | 0.80 | 0.77 | 0.73 | 0.74   |
+| fp16 Area (um^2)  | 143  | 144  | 146  | 149  | 161    |
+| tf32 Latency (ns) | 0.94 | 0.82 | 0.81 | 0.77 | 0.75   |
+| tf32 Area (um^2)  | 148  | 162  | 156  | 150  | 172    |
+| fp32 Latency (ns) | 1.16 | 1.02 | 0.98 | 0.93 | 0.98   |
+| fp32 Area (um^2)  | 431  | 435  | 439  | 438  | 481    |
+
+能看出来的趋势是：在功能一致的前提下，V5 到 V8 的延迟在稳步下降，有时也会付出一定的面积代价；不同格式下和 fudian 的差距不太一样，有时甚至还能超越 fudian，但也还有优化空间。当然，这只是当前设定（工艺库、频率）下的结论；换个工艺库，结论可能就完全不同。这里主要展示优化延迟的思路。
 
 ## 小结
 
-到这里，这篇《动手写一个 FPU（1）》就结束了。经过七个版本的迭代，最终写出了一个符合 IEEE 754 的浮点乘法单元。虽然浮点乘法单元算是 FPU 里比较简单的部件，但需要考虑各种 corner case 和时序优化，还是有一定开发难度的。希望通过这篇博客，你能理解计算机里的浮点运算是怎样实现的。
+到这里，这篇《动手写一个 FPU（1）》就结束了。经过八个版本的迭代，最终写出了一个符合 IEEE 754 的浮点乘法单元。虽然浮点乘法单元算是 FPU 里比较简单的部件，但需要考虑各种 corner case 和时序优化，还是有一定开发难度的。希望通过这篇博客，你能理解计算机里的浮点运算是怎样实现的。
 
 ## 参考
 
