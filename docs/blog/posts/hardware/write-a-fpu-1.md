@@ -1486,9 +1486,9 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
 
 ## 第八版：减少指数的 bias 计算
 
-在前面七个版本，指数都被还原为原始数值，即不带 bias 的形式，这样，在开头先要减去一个 bias，最后在输出浮点的时候，又得把 bias 加回来。这样一来一回，就会浪费一些时间。因此，第八版让中间的指数表示也带有一个 bias，这样输出的时候就不需要再加 bias 了，只需要在对两个指数求和的时候，减去一个 bias，然后调整一下中间的各种指数的比较和计算，按带 bias 的约定来计算即可。
+前七个版本里，指数都被还原成不带 bias 的实际值：开头先减去一个 bias，最后输出时再加回来。这样一来一回会多花一些延迟。第八版让中间的指数也带 bias：这样输出时就不用再加 bias，只需在两个指数求和时减去一个 bias，并把中间各种指数的比较和计算按带 bias 的约定调整一下即可。
 
-第一步，首先计算带 bias 的指数，这时需要特判一下 subnormal。为了进一步优化时序，考虑到 subnormal 对应的 exp 字段是 0，但实际 biased exponent 就是 1，直接把 Mux 改成一个加法，同时因为 zero 在最后单独特判了，这里只需要判断 exp 自带是否为 0 即可，而不需要再判断 man 从而判断是 subnormal 还是 zero：
+第一步计算带 bias 的指数，这里要特判 subnormal：为了进一步优化时序，考虑到 subnormal 的 exp 字段是 0，但实际 biased exponent 是 1，可以直接把 Mux 换成一个加法；同时因为 zero 最后会单独判断，这里只需要看 exp 字段是否为 0，不用再根据 man 区分 subnormal 和 zero：
 
 ```scala
       // Biased exponent of the operand: its exponent field, except that a
@@ -1501,7 +1501,7 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
       val expBBiased = expB + isSubnormalOrZeroB
 ```
 
-一个类似的优化是，既然 normal 的 mantissa 需要补上 leading one，那就把 !subnormal 补充到最高位上：
+一个类似的优化是：normal 的 mantissa 需要补上隐含的 1，那就干脆把「不是 subnormal/zero」这个信号放到最高位：
 
 ```scala
       val manAActual = Cat(!isSubnormalOrZeroA, manA)
@@ -1510,7 +1510,7 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
 
 这样就免去了加法和 mux。
 
-接下来，在第二步里，计算指数之和时，对两个带 bias 的指数加法后再减去 bias：
+接下来在第二步里，计算指数之和时，先把两个带 bias 的指数相加，再减去 bias：
 
 ```scala
       // Biased product exponent.  Both biased exponents are eBits wide;
@@ -1523,7 +1523,7 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
         .asSInt - fmt.bias.S
 ```
 
-剩下的代码基本就是按照指数带 bias 做了一些调整，这里不再赘述。最后输出的时候，就不再需要加 bias 了。
+剩下的代码基本就是按指数带 bias 的约定做一些调整，这里不再赘述；最后输出时，也就不需要再加 bias 了。
 
 得到第八版后，以下是各版本在不同浮点格式下的面积和延迟：
 
