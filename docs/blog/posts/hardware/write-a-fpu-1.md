@@ -1528,9 +1528,9 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
 
 ## 第九版：去掉左移，仅进行一次右移
 
-在第八版里，为了解决 normal 乘以 subnormal 的情况，首先计算了 subnormal 的 leading zero count，然后对乘积左移，把 subnormal 开头的 leading zero 通过左移的方式弥补，这样就统一了 normal 乘以 normal 以及 normal 乘以 subnormal 这两种情况，后续再判断最高位有没有进位。但是，后续如果乘法结果是 subnormal，还需要右移一次。这样左移和右移都在关键路径上，能否去掉左移，只保留一次右移呢？
+第八版为了处理 normal 乘以 subnormal：因为 subnormal 的 mantissa 开头有 leading zero，normal x subnormal 的乘积开头也会有；为了和 normal x normal 一起处理，就先统计 subnormal 的 leading zero count，再把乘积左移，把乘积开头的 1 对齐到 normal x normal 的位置，这样后续只需判断最高位有没有进位。但如果乘积结果是 subnormal，后面还要再右移一次。这样左移和右移都在关键路径上，能不能去掉左移、只保留一次右移呢？
 
-答案是可以的：先前左移，只是为了统一两种情况，从而方便进位的判断；但其实，在已知 subnormal 的 leading zero count 的时候，也可以直接找到进位所在的位置，同时也可以计算出对应乘积指数，就可以判断出结果是 normal 还是 subnormal。这样，为了计算出最终结果，只需要进行一次右移，就可以同时解决进位、不进位，结果是 normal 还是 subnormal 的各种情况。
+答案是可以的。之前的左移只是为了统一两种情况、方便判断进位；其实在已知 subnormal 的 leading zero count 时，可以直接找到进位所在的位置，也能算出对应的乘积指数，从而判断结果是 normal 还是 subnormal。这样，算出最终结果只需要一次右移，就能同时处理进位/不进位、结果是 normal/subnormal 的各种情况。
 
 下面来看几个例子，首先回顾一下 normal x normal 乘积的两种情况，用 `^` 标出的是结果尾数的最低位：
 
@@ -1550,7 +1550,7 @@ normalize to ->
         ^12345678
 ```
 
-对于 normal x normal，进位的位置总是固定的，就在 `2 * mBits + 1` 这一位上，根据进位来判断尾数截取到哪一段、指数是否需要加一。对于 normal x subnormal，进位的位置就要根据 subnormal 的 leading zero count 来决定，假如 leading zero count 等于 1（只算 mantissa 部分的零，implicit zero 不算）：
+对于 normal x normal，进位的位置总是固定的，就在 `2 * mBits + 1` 这一位上，根据进位判断尾数截取到哪一段、指数是否要加一。对于 normal x subnormal，进位的位置要根据 subnormal 的 leading zero count 决定；假设 leading zero count 等于 1（只数 mantissa 部分的零，隐含的 0 不算）：
 
 ```
   1.aaaaaaa x 2^expA
@@ -1570,12 +1570,12 @@ normalize to ->
         ^123456
 ```
 
-在 leading zero count 等于 1 的时候，进位在 `2 * mBits - 1` 这一位上，推广一下，那就是进位在 `2 * mBits - leadingZeroCount` 上，其中 `leadingZeroCount` 就是 subnormal 的 mantissa 开头零的格式。由于从第八版开始，中间状态保存的都是带 bias 的 exponent，记 expABiased=expA+bias，expBBiased=expB+bias，那么乘积的指数就是 expABiased+expBBiased-bias，记这个值为 expMul（同时也等于 expA+expB+bias），下面按照这个约定来进行指数的计算。
+在 leading zero count 等于 1 的时候，进位在 `2 * mBits - 1` 这一位上；推广一下，进位就在 `2 * mBits - leadingZeroCount` 上，其中 `leadingZeroCount` 就是 subnormal 的 mantissa 开头零的个数。由于从第八版开始，中间状态保存的都是带 bias 的 exponent，记 expABiased=expA+bias，expBBiased=expB+bias，那么乘积的指数就是 expABiased+expBBiased-bias，记这个值为 expMul（同时也等于 expA+expB+bias），下面按这个约定来做指数计算。
 
-再看指数的变化：如果不进位，那么 normal x subnormal 情况下，normalize 后的指数就是 expMul-leadingZeroCount-1；normal x normal 情况下是 expMul。即使考虑进位，也最多出现 1 的误差，但是为了时序，先不管是否进位，先判断一下这个指数是属于 normal 的指数范围，还是 subnormal 的指数范围。无论是 normal 还是 subnormal 的指数范围，都可以很快地算出来右移的位数，使得右移之后，最终结果不带 leading one 的 mantissa 落在 [mBits-1:0] 这一段位上：
+再看指数的变化：如果忽略进位，normal x subnormal 情况下 normalize 后的指数是 expMul-leadingZeroCount-1，normal x normal 情况下是 expMul。即使考虑进位，最多也只会差 1；但为了时序，先不管进位，只判断这个指数落在 normal 还是 subnormal 的指数范围。无论落在哪一边，都能很快算出右移的位数，使右移之后、最终结果不带隐含 1 的 mantissa 落在 [mBits-1:0] 这段位上：
 
 1. 计算 expA+expB，如果是 normal x normal，就设 expMulAfterShift 等于 expMul；如果是 normal x subnormal，就设 expMulAfterShift 等于 expMul-leadingZeroCount-1；也就是说，expMulAfterShift 是不考虑进位，对结果 normalize 后对应的指数
-2. 如果 expMulAfterShift >= 1，由于它是 biased exponent，大于或等于一，意味着它属于 normal 的指数范围，那么乘积右移的位数就等于 mBits（normal x normal）或 mBits-leadingZeroCount-1（normal x subnormal），下面是示意：
+2. 如果 expMulAfterShift >= 1，说明结果落在 normal 的指数范围（它是 biased exponent），右移位数就是 mBits（normal x normal）或 mBits-leadingZeroCount-1（normal x subnormal），示意如下：
 
 ```
 Case 1 (normal x normal):
@@ -1589,7 +1589,7 @@ right shift by mBits-leadingZeroCount-1=5:
   1.ccccccc
 ```
 
-3. 如果 expMulAfterShift <= 0，落到了 subnormal 的指数范围，此时右移的目的是保证指数变回 subnormal 对应的 1-bias 也就是 eMin，此时右移，就是要让结果 mantissa 的 LSB 对应 2^(eMin-mBits)，而在原来的乘积里，LSB 对应 2^(expA+expB-2*mBits)，所以右移的位数就等于 mBits+1-expMul，无论是哪种情况：
+3. 如果 expMulAfterShift <= 0，就落到了 subnormal 的指数范围。此时右移是为了把指数变回 subnormal 对应的 1-bias（即 eMin）：结果 mantissa 的 LSB 要对应 2^(eMin-mBits)，而原乘积的 LSB 对应 2^(expA+expB-2*mBits)，所以右移位数 = mBits+1-expMul，两种情况都一样：
 
 ```
 1.cccccccccccccc x 2^(expA+expB)
@@ -1598,15 +1598,15 @@ LSB (^) is 2^(expA+expB-2*mBits), to make LSB equals to 2^(eMin-mBits).
 Right shift by (eMin-mBits)-(expA+expB-2*mBits) = 1 - bias + mBits - expA - expB = 1 + mBits - expMul
 ```
 
-可见，无论是 normal x normal 还是 normal x subnormal，只需要一次右移，就可以把最终要的 mantissa 部分留下来，不再需要左移。
+可见，无论是 normal x normal 还是 normal x subnormal，都只需要一次右移就能把最终需要的 mantissa 留下来，不再需要左移。
 
-接下来，就需要处理进位了：在刚才的分析里，一边根据 leading zero count 直接去乘积里找进位，另一边又先忽略了进位，直接计算需要右移多少位，但最终，还是得处理进位的。其实也不复杂：进位的时候，mantissa 需要整体往左取一位，右边多舍去一位，而在右移的时候，这些数据也都还是保留下来的，并没有丢弃，所以多加一个 Mux 来截取出进位时的 mantissa，再处理一下 round/sticky 位即可。同时也调整一下指数。
+接下来要处理进位。刚才一边根据 leading zero count 直接去乘积里找进位，另一边又先忽略进位、直接算右移位数，但最终还是要处理进位的。其实不复杂：进位时 mantissa 要整体右移一位、进而右边多舍去一位，而右移时这些位并没有被丢弃、都还在移出来的结果里，所以只需多加一个 Mux 截取进位时的 mantissa，再相应处理 round/sticky 位和指数即可。
 
-这时候，有一个遗留问题：那就是在划分 normal 还是 subnormal 范围的时候，并没有考虑进位，所以有可能范围划分是错误的。而唯一划分可能错误的地方，那就是，指数刚好等于 eMin-1，然后又进位到了 normal 了，这种情况需要特殊处理一下。
+这里还有一个遗留问题：划分 normal/subnormal 范围时没有考虑进位，所以范围可能划错。唯一可能出错的情况，是指数刚好等于 eMin-1、进位后又变成了 normal，这种情况需要特殊处理。
 
-接下来，再讲讲 round/sticky 位处理的一个 trick。在之前的代码里，都是根据右移的位数，来分别计算 round 和 sticky。但对于 round，有一种比较方便的做法：给要右移的数，在低位追加一位的零，然后整体一起右移，那么移动之后的最低位，就是 round bit。至于 sticky bit，之前的做法是，判断移位的范围，判断原数里每一位是否可能要参与到 sticky bit 的计算力，然后 orR 规约。另一种做法是，根据移动的位数，计算出一个 mask，用这个 mask 去 AND 原数，再对剩下的数进行 orR。这种写法在时序上会比原来的写法好一些。
+再讲讲 round/sticky 位处理的一个 trick。之前的代码都是根据右移位数逐位判断 round 和 sticky。对于 round，有一种更省事的做法：给要右移的数在低位补一位 0，整体右移后，最低位自然就是 round bit。对于 sticky，之前的做法是对原数逐位判断是否会被舍去，再做 orR 规约；更快的做法是，根据右移位数把原数左移，让所有被舍去的位都堆到高位，再对这部分做 orR 规约，时序会比逐位判断好一些。
 
-和之前一样，也是需要针对进位与不进位两种情况分别计算 round/sticky，最后还需要针对 tininess before rounding 的情况计算 round/sticky，这里就不再赘述，具体推导见下面的代码注释。
+和之前一样，也要针对进位与不进位两种情况分别计算 round/sticky；此外还要为 tininess after rounding 的计算准备一份 round/sticky。这里不再赘述，具体推导见下面的代码注释。
 
 接下来看代码，首先是计算 leading zero count 部分，这里为了统一 normal x normal 和 normal x subnormal 情况，直接计算了 leading zero count+1，这样在 normal x normal 的情况下设为零，可以简化后续的逻辑：
 
@@ -1691,7 +1691,7 @@ Right shift by (eMin-mBits)-(expA+expB-2*mBits) = 1 - bias + mBits - expA - expB
       )
 ```
 
-接下来，就进行右移，这里用到了前面提到的 round bit 计算的 trick：先在低位追加零，整体右移后，再取出 round bit。由于这里还需要做 tininess before rounding 的支持，还需要多加一位用于计算 tiny：
+接下来进行右移，这里用到了前面提到的 round bit trick：先在低位补零，整体右移后再取出 round bit。由于这里还要支持 tininess after rounding 的计算，需要多补一位用于算 tiny：
 
 ```scala
       // The single right shift.  Two zero bits hang below the product so that
@@ -1737,7 +1737,7 @@ Right shift by (eMin-mBits)-(expA+expB-2*mBits) = 1 - bias + mBits - expA - expB
       }
 ```
 
-这里没有用上面算出来的 manLeftShift，而是直接复制了一份 leading zero count 逻辑。有了这些信息以后，就可以根据进位与否，决定从哪里选取 mantissa，如何计算 round bit 和 sticky bit，这里就是用到上面所说的 trick：
+这里没有用上面算出来的 manLeftShift，而是直接复制了一份 leading zero count 逻辑。有了这些信息，就可以根据是否进位决定从哪里取 mantissa、怎么算 round bit 和 sticky bit，这里用到了上面说的 trick：
 
 ```scala
       // Set when the carry moves the mantissa one bit up.  The boundary shift
@@ -1790,9 +1790,11 @@ Right shift by (eMin-mBits)-(expA+expB-2*mBits) = 1 - bias + mBits - expA - expB
         )
 ```
 
-其余还有一些 tininess before rounding 的处理，这里就不把代码列出来了。
+其余还有一些 tininess 相关的处理，这里就不把代码列出来了。
 
-得到第九版后，以下是各版本在不同浮点格式下的面积和延迟：
+以 fp32 为例，比第八版又快了 0.14 ns。
+
+以下是各版本在不同浮点格式下的面积和延迟：
 
 |                   | V5   | V6   | V7   | V8   | V9   |
 |-------------------|------|------|------|------|------|
@@ -1809,7 +1811,7 @@ Right shift by (eMin-mBits)-(expA+expB-2*mBits) = 1 - bias + mBits - expA - expB
 
 ## 小结
 
-到这里，这篇《动手写一个 FPU（1）》就结束了。经过八个版本的迭代，最终写出了一个符合 IEEE 754 的浮点乘法单元。虽然浮点乘法单元算是 FPU 里比较简单的部件，但需要考虑各种 corner case 和时序优化，还是有一定开发难度的。希望通过这篇博客，你能理解计算机里的浮点运算是怎样实现的。
+到这里，这篇《动手写一个 FPU（1）》就结束了。经过九个版本的迭代，最终写出了一个符合 IEEE 754 的浮点乘法单元。虽然浮点乘法单元算是 FPU 里比较简单的部件，但需要考虑各种 corner case 和时序优化，还是有一定开发难度的。希望通过这篇博客，你能理解计算机里的浮点运算是怎样实现的。
 
 ## 参考
 
