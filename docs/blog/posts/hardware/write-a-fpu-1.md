@@ -72,7 +72,7 @@ Exponent 采用移码，Bias 等于 `2^(eBits-1) - 1`。比如 FP32 的 Bias 就
   1.aaaaaaa x 2^expA
 x 1.bbbbbbb x 2^expB
 -------------------------------
- cc.cccccccccccccc x 2^(expA+B)
+ cc.cccccccccccccc x 2^(expA+expB)
 ```
 
 可见，就是把带隐含 1 的尾数相乘，再把指数相加。但这样得到的结果还不能直接存下来，有两个问题。
@@ -83,13 +83,13 @@ x 1.bbbbbbb x 2^expB
 
 ```
 Case 1:
- c.cccccccccccccc x 2^(expA+B)
+ 1.cccccccccccccc x 2^(expA+expB)
          ^1234567 
 
 Case 2:
-cc.cccccccccccccc x 2^(expA+B)
+1c.cccccccccccccc x 2^(expA+expB)
 normalize to ->
-c.ccccccccccccccc x 2^(expA+B+1)
+1.ccccccccccccccc x 2^(expA+expB+1)
         ^12345678
 ```
 
@@ -1521,20 +1521,293 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
 
 剩下的代码基本就是按指数带 bias 的约定做一些调整，这里不再赘述；最后输出时，也就不需要再加 bias 了。
 
-得到第八版后，以下是各版本在不同浮点格式下的面积和延迟：
+经过这样的优化，重新评估面积和延迟：
 
-|                   | V5   | V6   | V7   | V8   |
-|-------------------|------|------|------|------|
-| bf16 Latency (ns) | 0.81 | 0.74 | 0.71 | 0.66 |
-| bf16 Area (um^2)  | 124  | 118  | 118  | 122  |
-| fp16 Latency (ns) | 0.87 | 0.80 | 0.77 | 0.73 |
-| fp16 Area (um^2)  | 143  | 144  | 146  | 149  |
-| tf32 Latency (ns) | 0.94 | 0.82 | 0.81 | 0.77 |
-| tf32 Area (um^2)  | 148  | 162  | 156  | 150  |
-| fp32 Latency (ns) | 1.16 | 1.02 | 0.98 | 0.93 |
-| fp32 Area (um^2)  | 431  | 435  | 439  | 438  |
+- 面积：第八版 438 um^2，第七版 439 um^2，第六版 435 um^2，第五版 431 um^2
+- 延迟：第八版 0.93 ns，第七版 0.98 ns，第六版 1.02 ns，第五版 1.16 ns
 
-能看出来的趋势是：在功能一致的前提下，V5 到 V8 的延迟在稳步下降，有时也会付出一定的面积代价；不同格式下，各版本面积和延迟的变化也不太一样，还有优化空间。当然，这只是当前设定（工艺库、频率）下的结论；换个工艺库，结论可能就完全不同。这里主要展示优化延迟的思路。
+比第七版又快了 0.05 ns。
+
+## 第九版：去掉左移，仅进行一次右移
+
+在第八版里，为了解决 normal 乘以 subnormal 的情况，首先计算了 subnormal 的 leading zero count，然后对乘积左移，把 subnormal 开头的 leading zero 通过左移的方式弥补，这样就统一了 normal 乘以 normal 以及 normal 乘以 subnormal 这两种情况，后续再判断最高位有没有进位。但是，后续如果乘法结果是 subnormal，还需要右移一次。这样左移和右移都在关键路径上，能否去掉左移，只保留一次右移呢？
+
+答案是可以的：先前左移，只是为了统一两种情况，从而方便进位的判断；但其实，在已知 subnormal 的 leading zero count 的时候，也可以直接找到进位所在的位置，同时也可以计算出对应乘积指数，就可以判断出结果是 normal 还是 subnormal。这样，为了计算出最终结果，只需要进行一次右移，就可以同时解决进位、不进位，结果是 normal 还是 subnormal 的各种情况。
+
+下面来看几个例子，首先回顾一下 normal x normal 乘积的两种情况，用 `^` 标出的是结果尾数的最低位：
+
+```
+  1.aaaaaaa x 2^expA
+x 1.bbbbbbb x 2^expB
+= ?
+
+Case 1:
+ 1.cccccccccccccc x 2^(expA+expB)
+         ^1234567 
+
+Case 2:
+1c.cccccccccccccc x 2^(expA+expB)
+normalize to ->
+1.ccccccccccccccc x 2^(expA+expB+1)
+        ^12345678
+```
+
+对于 normal x normal，进位的位置总是固定的，就在 `2 * mBits + 1` 这一位上，根据进位来判断尾数截取到哪一段、指数是否需要加一。对于 normal x subnormal，进位的位置就要根据 subnormal 的 leading zero count 来决定，假如 leading zero count 等于 1（只算 mantissa 部分的零，implicit zero 不算）：
+
+```
+  1.aaaaaaa x 2^expA
+x 0.0bbbbbb x 2^expB
+= ?
+
+Case 3:
+0.01cccccccccccc x 2^(expA+expB)
+normalize to ->
+1.cccccccccccc x 2^(expA+expB-2)
+        ^12345
+
+Case 4:
+0.1ccccccccccccc x 2^(expA+expB)
+normalize to ->
+1.ccccccccccccc x 2^(expA+expB-1)
+        ^123456
+```
+
+在 leading zero count 等于 1 的时候，进位在 `2 * mBits - 1` 这一位上，推广一下，那就是进位在 `2 * mBits - leadingZeroCount` 上，其中 `leadingZeroCount` 就是 subnormal 的 mantissa 开头零的格式。由于从第八版开始，中间状态保存的都是带 bias 的 exponent，记 expABiased=expA+bias，expBBiased=expB+bias，那么乘积的指数就是 expABiased+expBBiased-bias，记这个值为 expMul（同时也等于 expA+expB+bias），下面按照这个约定来进行指数的计算。
+
+再看指数的变化：如果不进位，那么 normal x subnormal 情况下，normalize 后的指数就是 expMul-leadingZeroCount-1；normal x normal 情况下是 expMul。即使考虑进位，也最多出现 1 的误差，但是为了时序，先不管是否进位，先判断一下这个指数是属于 normal 的指数范围，还是 subnormal 的指数范围。无论是 normal 还是 subnormal 的指数范围，都可以很快地算出来右移的位数，使得右移之后，最终结果不带 leading one 的 mantissa 落在 [mBits-1:0] 这一段位上：
+
+1. 计算 expA+expB，如果是 normal x normal，就设 expMulAfterShift 等于 expMul；如果是 normal x subnormal，就设 expMulAfterShift 等于 expMul-leadingZeroCount-1；也就是说，expMulAfterShift 是不考虑进位，对结果 normalize 后对应的指数
+2. 如果 expMulAfterShift >= 1，由于它是 biased exponent，大于或等于一，意味着它属于 normal 的指数范围，那么乘积右移的位数就等于 mBits（normal x normal）或 mBits-leadingZeroCount-1（normal x subnormal），下面是示意：
+
+```
+Case 1 (normal x normal):
+ 1.cccccccccccccc x 2^(expA+expB)
+right shift by mBits=7:
+ 1.ccccccc
+  
+Case 2 (normal x subnormal):
+0.01cccccccccccc x 2^(expA+expB)
+right shift by mBits-leadingZeroCount-1=5:
+  1.ccccccc
+```
+
+3. 如果 expMulAfterShift <= 0，落到了 subnormal 的指数范围，此时右移的目的是保证指数变回 subnormal 对应的 1-bias 也就是 eMin，此时右移，就是要让结果 mantissa 的 LSB 对应 2^(eMin-mBits)，而在原来的乘积里，LSB 对应 2^(expA+expB-2*mBits)，所以右移的位数就等于 mBits+1-expMul，无论是哪种情况：
+
+```
+1.cccccccccccccc x 2^(expA+expB)
+               ^
+LSB (^) is 2^(expA+expB-2*mBits), to make LSB equals to 2^(eMin-mBits).
+Right shift by (eMin-mBits)-(expA+expB-2*mBits) = 1 - bias + mBits - expA - expB = 1 + mBits - expMul
+```
+
+可见，无论是 normal x normal 还是 normal x subnormal，只需要一次右移，就可以把最终要的 mantissa 部分留下来，不再需要左移。
+
+接下来，就需要处理进位了：在刚才的分析里，一边根据 leading zero count 直接去乘积里找进位，另一边又先忽略了进位，直接计算需要右移多少位，但最终，还是得处理进位的。其实也不复杂：进位的时候，mantissa 需要整体往左取一位，右边多舍去一位，而在右移的时候，这些数据也都还是保留下来的，并没有丢弃，所以多加一个 Mux 来截取出进位时的 mantissa，再处理一下 round/sticky 位即可。同时也调整一下指数。
+
+这时候，有一个遗留问题：那就是在划分 normal 还是 subnormal 范围的时候，并没有考虑进位，所以有可能范围划分是错误的。而唯一划分可能错误的地方，那就是，指数刚好等于 eMin-1，然后又进位到了 normal 了，这种情况需要特殊处理一下。
+
+接下来，再讲讲 round/sticky 位处理的一个 trick。在之前的代码里，都是根据右移的位数，来分别计算 round 和 sticky。但对于 round，有一种比较方便的做法：给要右移的数，在低位追加一位的零，然后整体一起右移，那么移动之后的最低位，就是 round bit。至于 sticky bit，之前的做法是，判断移位的范围，判断原数里每一位是否可能要参与到 sticky bit 的计算力，然后 orR 规约。另一种做法是，根据移动的位数，计算出一个 mask，用这个 mask 去 AND 原数，再对剩下的数进行 orR。这种写法在时序上会比原来的写法好一些。
+
+和之前一样，也是需要针对进位与不进位两种情况分别计算 round/sticky，最后还需要针对 tininess before rounding 的情况计算 round/sticky，这里就不再赘述，具体推导见下面的代码注释。
+
+接下来看代码，首先是计算 leading zero count 部分，这里为了统一 normal x normal 和 normal x subnormal 情况，直接计算了 leading zero count+1，这样在 normal x normal 的情况下设为零，可以简化后续的逻辑：
+
+```scala
+      // manLeftShift is the number of left shifts needed to move the highest
+      // set bit of manSubnormal to bit mBits.  The same value is taken out of
+      // the product exponent in step3 and out of the right shift in step4, so
+      // no left shift is ever built.
+      // The scan has to be gated: manSubnormal still holds manB when neither
+      // operand is subnormal, while step3 uses manLeftShift unconditionally.
+      // range: [0, mBits]
+      val manLeftShift = WireInit(0.U(log2Ceil(fmt.mBits + 1).W))
+      when(isSubnormalA || isSubnormalB) {
+        for (i <- 0 until fmt.mBits) {
+          when(manSubnormal(i) === 1.U) {
+            // The last matching assignment wins, so the highest set bit
+            // determines the shift: bit i moves to bit mBits after shifting by
+            // mBits - i.
+            manLeftShift := (fmt.mBits - i).U
+          }
+        }
+      }
+```
+
+这样，计算 expMulAfterShift 就很简单：
+
+```scala
+      // Biased exponent of the product as if the subnormal significand had been
+      // normalized.  A normal x subnormal product can be as small as
+      // 2^(2*eMin - mBits), so keep one extra exponent bit.  The subnormal
+      // boundary eMin - 1 is biased 0.
+      // range: [2 - bias - mBits, 3*bias]
+      val expMulAfterShift = Wire(SInt((fmt.eBits + 2).W))
+      expMulAfterShift := step2.expMul - step1.manLeftShift
+        .pad(fmt.eBits + 2)
+        .asSInt
+```
+
+接下来，按照上面推导出来的公式，计算右移的位数：
+
+```scala
+      // The right shift R follows from where the result LSB has to land: the
+      // product occupies bits [2*mBits - 1, 0] of mul >> R, so its LSB has
+      // weight 2^(expMul - 2*mBits + R).
+      //   Normal result: the LSB has weight 2^(expMulAdj - mBits), and
+      //     expMulAdj is expMul - manLeftShift plus the carry, so
+      //     R = mBits + carry - manLeftShift.
+      //   Subnormal result: the LSB weight is fixed at 2^(eMin - mBits), so
+      //     R = mBits + 1 - bias - expMul.
+      // Both candidates come from the exponents and manLeftShift alone, so the
+      // shifter starts as soon as the product is ready.  Only the normal result
+      // depends on the carry, and only by one bit, so the carry is left out
+      // here and step4 takes the mantissa one bit higher when it is set.
+      // Normal shift candidate, without the carry.
+      // range: [0, mBits]
+      val normalRightShift = fmt.mBits.U - step1.manLeftShift
+      // Subnormal shift candidate.  step2.expMul is already biased, so
+      // mBits + 1 - bias - expMul with an unbiased expMul is mBits + 1 - expMul
+      // here.  The subtraction wraps when the product is normal, and the value
+      // is unused then.
+      // range: [1, mBits + bias - 1]
+      val subnormalRightShift = Wire(SInt((fmt.eBits + 2).W))
+      subnormalRightShift := (fmt.mBits + 1).S((fmt.eBits + 2).W) - step2.expMul
+      // Set while the normalized product's biased exponent, without the carry,
+      // is at or below 0 (unbiased eMin - 1), i.e. while the product is below
+      // the smallest normal.  Such a result has its exponent pinned to eMin, so
+      // its LSB weight is fixed at 2^(eMin - mBits); the subnormal shift
+      // candidate is the larger one exactly then, and this single comparison
+      // picks the shift.
+      // It deliberately ignores the carry, since the shifter must not wait for
+      // it.  A product exactly on the boundary therefore counts as subnormal
+      // here; the bit that the carry adds is already part of this shift amount,
+      // and step4 decides the actual result with the carry in hand.
+      val outputSubnormal = Wire(Bool())
+      outputSubnormal := expMulAfterShift <= 0.S
+      // range: [0, mBits + bias - 1] (fp32: [0, 149])
+      val rightShift = Wire(UInt((fmt.eBits + 2).W))
+      rightShift := Mux(
+        outputSubnormal,
+        subnormalRightShift.asUInt,
+        normalRightShift.pad(fmt.eBits + 2)
+      )
+```
+
+接下来，就进行右移，这里用到了前面提到的 round bit 计算的 trick：先在低位追加零，整体右移后，再取出 round bit。由于这里还需要做 tininess before rounding 的支持，还需要多加一位用于计算 tiny：
+
+```scala
+      // The single right shift.  Two zero bits hang below the product so that
+      // the shift also puts the bits just below the mantissa window on fixed
+      // positions; window, round, and sticky then need no comparison per
+      // product bit.  With shifted(j) = mul(j + rightShift - 2), a normal
+      // shift gives the layout
+      //   shifted(mBits + 2)      implicit leading one of a normal result
+      //   shifted(mBits + 1 : 2)  result mantissa, mBits bits
+      //   shifted(1)              round bit (1/2 LSB)
+      //   shifted(0)              one bit finer than the round bit, i.e. the
+      //                           round bit of the unbounded-precision rounding
+      //                           that tininess after rounding has to use
+      // and everything below the round bit is the sticky part.  Taking the
+      // mantissa one bit higher when the carry is set moves all of it up by one
+      // bit.
+      val shifted = Cat(step2.mul, 0.U(2.W)) >> step3.rightShift
+```
+
+之前提到，计算进位的时候，直接根据 subnormal 的 leading zero count 来找对应的位置：
+
+```scala
+      // carry: set when the product is in [2, 4) rather than [1, 2).  That is
+      // one product bit.  With both operands normal the product spans
+      // [2^(2*mBits), 2^(2*mBits + 2)), so it is bit 2*mBits + 1.  With a
+      // subnormal operand whose significand has its MSB at 2^i, the product's
+      // MSB is at 2^(mBits + i) or one bit above it, so the carry is bit
+      // mBits + 1 + i.
+      // Either way it is a single product bit, selected without a shifter, so
+      // it is ready as soon as the product is, in parallel with the shift
+      // above.  The priority scan over manSubnormal is repeated here rather
+      // than sharing step1.manLeftShift, so that neither scan waits for the
+      // other.
+      val carry = Wire(Bool())
+      carry := step2.mul(fmt.mBits * 2 + 1)
+      when(step1.isSubnormalA || step1.isSubnormalB) {
+        carry := false.B
+        for (i <- 0 until fmt.mBits) {
+          when(step1.manSubnormal(i) === 1.U) {
+            carry := step2.mul(fmt.mBits + 1 + i)
+          }
+        }
+      }
+```
+
+这里没有用上面算出来的 manLeftShift，而是直接复制了一份 leading zero count 逻辑。有了这些信息以后，就可以根据进位与否，决定从哪里选取 mantissa，如何计算 round bit 和 sticky bit，这里就是用到上面所说的 trick：
+
+```scala
+      // Set when the carry moves the mantissa one bit up.  The boundary shift
+      // already includes that bit, so only a normal shift sees it here; a
+      // subnormal result does not use it.
+      val shiftOne = !step3.outputSubnormal && carry
+
+      // resManAfterShift: mBits, without the implicit leading one, which sits
+      // on bit mBits + 2 of the shifted word, or on bit mBits + 3 when the
+      // carry moved the mantissa up.
+      val resManAfterShift =
+        Mux(
+          shiftOne,
+          shifted(fmt.mBits + 2, 3),
+          shifted(fmt.mBits + 1, 2)
+        )
+
+      // RS: roundBit is the first discarded bit (1/2 LSB); sticky is the OR of
+      // all remaining discarded bits.  This is sufficient for all five
+      // rounding modes.
+      val roundBitNoShiftOne = shifted(1)
+      // One bit further up when the shift is one bit more.
+      val roundBitAfterShift =
+        Mux(shiftOne, shifted(2), roundBitNoShiftOne)
+
+      // sticky = all product bits below round (index < rightShift - 1).
+      // Shifting the product up by what the right shift discarded moves
+      // exactly those bits to the top of the word, so their OR needs no
+      // comparison per bit.  rightShift can be larger than the product is
+      // wide, so the amount is clamped to 0: every product bit is below the
+      // round bit then, and ORing the whole product is the right answer.
+      val stickyShift = Wire(UInt(log2Ceil(2 * fmt.mBits + 3).W))
+      stickyShift := Mux(
+        step3.rightShift > (fmt.mBits * 2 + 3).U,
+        0.U,
+        (fmt.mBits * 2 + 3).U - step3.rightShift
+      )
+      // The product with the discarded low bits lifted to the top of the word.
+      // The amount reaches 2*mBits + 3, one past the top product bit, so the
+      // shift needs one extra bit and the slice drops what leaves the product.
+      val mulUpShifted = Wire(UInt((fmt.mBits * 2 + 2).W))
+      mulUpShifted := (step2.mul << stickyShift)(fmt.mBits * 2 + 1, 0)
+      val stickyNoShiftOne = mulUpShifted.orR
+      // With the shift one bit more, the round bit joins the sticky.
+      val stickyBitAfterShift =
+        Mux(
+          shiftOne,
+          stickyNoShiftOne | roundBitNoShiftOne,
+          stickyNoShiftOne
+        )
+```
+
+其余还有一些 tininess before rounding 的处理，这里就不把代码列出来了。
+
+得到第九版后，以下是各版本在不同浮点格式下的面积和延迟：
+
+|                   | V5   | V6   | V7   | V8   | V9   |
+|-------------------|------|------|------|------|------|
+| bf16 Latency (ns) | 0.81 | 0.74 | 0.71 | 0.66 | 0.60 |
+| bf16 Area (um^2)  | 124  | 118  | 118  | 122  | 123  |
+| fp16 Latency (ns) | 0.87 | 0.80 | 0.77 | 0.73 | 0.65 |
+| fp16 Area (um^2)  | 143  | 144  | 146  | 149  | 150  |
+| tf32 Latency (ns) | 0.94 | 0.82 | 0.81 | 0.77 | 0.66 |
+| tf32 Area (um^2)  | 148  | 162  | 156  | 150  | 157  |
+| fp32 Latency (ns) | 1.16 | 1.02 | 0.98 | 0.93 | 0.80 |
+| fp32 Area (um^2)  | 431  | 435  | 439  | 438  | 441  |
+
+能看出来的趋势是：在功能一致的前提下，V5 到 V9 的延迟在稳步下降，有时也会付出一定的面积代价；不同格式下，各版本面积和延迟的变化也不太一样，还有优化空间。当然，这只是当前设定（工艺库、频率）下的结论；换个工艺库，结论可能就完全不同。这里主要展示优化延迟的思路。
 
 ## 小结
 
