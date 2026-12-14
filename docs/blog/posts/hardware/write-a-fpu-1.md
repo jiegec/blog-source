@@ -1137,25 +1137,21 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
 
 这样，就得到了第五版的浮点乘法单元：功能已经全部实现，只是在面积和时序上还没做任何优化。
 
-## 性能评估：第五版 vs fudian
+## 性能评估
 
-在 [ASAP7](https://github.com/The-OpenROAD-Project/asap7) TT、2GHz 目标下，评估了第五版浮点乘法单元做 FP32 乘法时的面积和延迟（纯组合逻辑，不考虑 pipeline），并与开源实现 [fudian](https://github.com/OpenXiangShan/fudian/blob/pipeline/src/main/scala/fudian/FMUL.scala) 对比：
+在 [ASAP7](https://github.com/The-OpenROAD-Project/asap7) TT、2GHz 目标下，评估了第五版浮点乘法单元做 FP32 乘法时的面积和延迟（纯组合逻辑，不考虑 pipeline）：
 
-- 面积：431 um^2（fudian 481 um^2）
-- 延迟：1.16 ns（fudian 0.98 ns）
+- 面积：431 um^2
+- 延迟：1.16 ns
 
-可见，fudian 的实现延迟更短，代价是更大的面积。
-
-至于为什么不和 [berkeley-hardfloat](https://github.com/ucb-bar/berkeley-hardfloat) 比：它内部用的是 recoded 格式。如果从 IEEE 格式开始，先转成 recoded、做乘法、再转回 IEEE，整个过程的面积和延迟肯定都偏大；但实际浮点乘法指令本来就是用 recoded 格式的乘法实现的，格式转换发生在访存时，所以不好直接比较。
-
-那么，比 fudian 多出来的约 20% 延迟来自哪里？关键路径是：
+那么，这个延迟主要来自哪里？关键路径是：
 
 1. 统计 subnormal 输入的 leading zero，并左移
 2. (mBits+1) x (mBits+1) 位的乘法器
 3. 重新归一化，乘法结果向右移动
 4. 计算 rounding，得到最终结果
 
-而 fudian 的做法是：
+开源实现 [fudian](https://github.com/OpenXiangShan/fudian/blob/pipeline/src/main/scala/fudian/FMUL.scala) 里有几个优化思路值得借鉴：
 
 1. 统计 subnormal 输入的 leading zero，但并不左移，直接把两个尾数送进 (mBits+1) x (mBits+1) 的乘法器
 2. 没有直接用 Chisel 的 `*`，而是自己实现了 Booth + CSA 乘法器
@@ -1318,10 +1314,10 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
 
 经过这样的优化，重新评估面积和延迟：
 
-- 面积：第六版 435 um^2，第五版 431 um^2（fudian 481 um^2）
-- 延迟：第六版 1.02 ns，第五版 1.16 ns（fudian 0.98 ns）
+- 面积：第六版 435 um^2，第五版 431 um^2
+- 延迟：第六版 1.02 ns，第五版 1.16 ns
 
-比第五版快了 0.14 ns，优化效果显著，接近 fudian 的水平。
+比第五版快了 0.14 ns，优化效果显著。
 
 ## 第七版：把指数范围判断逻辑提前到 Mux 之前
 
@@ -1479,10 +1475,10 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
 
 经过这样的优化，重新评估面积和延迟：
 
-- 面积：第七版 439 um^2，第六版 435 um^2，第五版 431 um^2（fudian 481 um^2）
-- 延迟：第七版 0.98 ns，第六版 1.02 ns，第五版 1.16 ns（fudian 0.98 ns）
+- 面积：第七版 439 um^2，第六版 435 um^2，第五版 431 um^2
+- 延迟：第七版 0.98 ns，第六版 1.02 ns，第五版 1.16 ns
 
-最终延迟和 fudian 打平。
+比第六版又快了 0.04 ns。
 
 ## 第八版：减少指数的 bias 计算
 
@@ -1527,18 +1523,18 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
 
 得到第八版后，以下是各版本在不同浮点格式下的面积和延迟：
 
-|                   | V5   | V6   | V7   | V8   | fudian |
-|-------------------|------|------|------|------|--------|
-| bf16 Latency (ns) | 0.81 | 0.74 | 0.71 | 0.66 | 0.66   |
-| bf16 Area (um^2)  | 124  | 118  | 118  | 122  | 131    |
-| fp16 Latency (ns) | 0.87 | 0.80 | 0.77 | 0.73 | 0.74   |
-| fp16 Area (um^2)  | 143  | 144  | 146  | 149  | 161    |
-| tf32 Latency (ns) | 0.94 | 0.82 | 0.81 | 0.77 | 0.75   |
-| tf32 Area (um^2)  | 148  | 162  | 156  | 150  | 172    |
-| fp32 Latency (ns) | 1.16 | 1.02 | 0.98 | 0.93 | 0.98   |
-| fp32 Area (um^2)  | 431  | 435  | 439  | 438  | 481    |
+|                   | V5   | V6   | V7   | V8   |
+|-------------------|------|------|------|------|
+| bf16 Latency (ns) | 0.81 | 0.74 | 0.71 | 0.66 |
+| bf16 Area (um^2)  | 124  | 118  | 118  | 122  |
+| fp16 Latency (ns) | 0.87 | 0.80 | 0.77 | 0.73 |
+| fp16 Area (um^2)  | 143  | 144  | 146  | 149  |
+| tf32 Latency (ns) | 0.94 | 0.82 | 0.81 | 0.77 |
+| tf32 Area (um^2)  | 148  | 162  | 156  | 150  |
+| fp32 Latency (ns) | 1.16 | 1.02 | 0.98 | 0.93 |
+| fp32 Area (um^2)  | 431  | 435  | 439  | 438  |
 
-能看出来的趋势是：在功能一致的前提下，V5 到 V8 的延迟在稳步下降，有时也会付出一定的面积代价；不同格式下和 fudian 的差距不太一样，有时甚至还能超越 fudian，但也还有优化空间。当然，这只是当前设定（工艺库、频率）下的结论；换个工艺库，结论可能就完全不同。这里主要展示优化延迟的思路。
+能看出来的趋势是：在功能一致的前提下，V5 到 V8 的延迟在稳步下降，有时也会付出一定的面积代价；不同格式下，各版本面积和延迟的变化也不太一样，还有优化空间。当然，这只是当前设定（工艺库、频率）下的结论；换个工艺库，结论可能就完全不同。这里主要展示优化延迟的思路。
 
 ## 小结
 
