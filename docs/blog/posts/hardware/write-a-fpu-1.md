@@ -93,7 +93,7 @@ normalize to ->
         ^12345678
 ```
 
-用 `^` 标出的是结果尾数的最低位。可以看到，两种情况被舍掉的位数不同：第一种情况小数点前没有进位，舍去最低 7 位；第二种情况小数点前出现了进位，舍去最低 8 位。
+用 `^` 标出的是结果尾数的最低位。两种情况被舍掉的位数不同：第一种情况小数点前没有进位，舍去最低 7 位；第二种情况小数点前出现了进位，舍去最低 8 位。
 
 为什么被舍掉的是哪几位这么重要？回忆一下 rounding mode，看看实现它们需要做哪些判断：
 
@@ -816,7 +816,7 @@ object FloatFmt {
 3. normal/subnormal/无穷乘以无穷，还是无穷
 4. normal/subnormal/零乘以零，还是零
 
-此外，还需要处理乘法过程中 exp 超出 eMax 的情况（也就是 biased exponent 超过 `2 * bias`），第三版只处理了 subnormal。做法也很简单：如果 rounding 之后的 exp 大于 eMax，说明结果已经超过最大可表示的 normal 数 maxFinite（biased exponent 为 `2 * bias`，man 全一），此时要根据 rounding mode 和结果符号决定最终值：
+还要处理乘法过程中 exp 超出 eMax 的情况（也就是 biased exponent 超过 `2 * bias`），第三版只处理了 subnormal。做法也很简单：如果 rounding 之后的 exp 大于 eMax，说明结果已经超过最大可表示的 normal 数 maxFinite（biased exponent 为 `2 * bias`，man 全一），此时要根据 rounding mode 和结果符号决定最终值：
 
 - round to nearest, ties to even/away：结果都是 infinity
 - round toward positive：结果为正时，最终结果是 infinity；结果为负时，是 -maxFinite
@@ -1315,11 +1315,11 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
 - 面积：第六版 435 um^2，第五版 432 um^2
 - 延迟：第六版 1.02 ns，第五版 1.16 ns
 
-比第五版快了 0.14 ns，优化效果显著。
+比第五版快了 0.14 ns。
 
 ## 第七版：把指数范围判断逻辑提前到 Mux 之前
 
-为了进一步优化时序，把第四步里「指数是否落在 subnormal 范围」（`outputSubnormal`）的判断和右移位数（`rightShift`）提前到第三步：先对两种情况分别做范围比较，再用 Mux 选出结果，从而把比较挪到 Mux 前面，进一步缩短关键路径：
+为了优化时序，把第四步里「指数是否落在 subnormal 范围」（`outputSubnormal`）的判断和右移位数（`rightShift`）提前到第三步：先对两种情况分别做范围比较，再用 Mux 选出结果，从而把比较挪到 Mux 前面，缩短关键路径：
 
 ```scala
   val step3 = prefix("step3") {
@@ -1482,7 +1482,7 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
 
 前七个版本里，指数都被还原成不带 bias 的实际值：开头先减去一个 bias，最后输出时再加回来。这样一来一回会多花一些延迟。第八版让中间的指数也带 bias：这样输出时就不用再加 bias，只需在两个指数求和时减去一个 bias，并把中间各种指数的比较和计算按带 bias 的约定调整一下即可。
 
-第一步计算带 bias 的指数，这里要特判 subnormal：为了进一步优化时序，考虑到 subnormal 的 exp 字段是 0，但实际 biased exponent 是 1，可以直接把 Mux 换成一个加法；同时因为 zero 最后会单独判断，这里只需要看 exp 字段是否为 0，不用再根据 man 区分 subnormal 和 zero：
+第一步计算带 bias 的指数，这里要特判 subnormal：为了优化时序，考虑到 subnormal 的 exp 字段是 0，但实际 biased exponent 是 1，可以直接把 Mux 换成一个加法；同时因为 zero 最后会单独判断，这里只需要看 exp 字段是否为 0，不用再根据 man 区分 subnormal 和 zero：
 
 ```scala
       // Biased exponent of the operand: its exponent field, except that a
@@ -1574,7 +1574,7 @@ normalize to ->
 
 再看指数的变化：如果忽略进位，normal x subnormal 情况下 normalize 后的指数是 expMul-leadingZeroCount-1，normal x normal 情况下是 expMul。即使考虑进位，最多也只会差 1；但为了时序，先不管进位，只判断这个指数落在 normal 还是 subnormal 的指数范围。无论落在哪一边，都能很快算出右移的位数，使右移之后、最终结果不带隐含 1 的 mantissa 落在 [mBits-1:0] 这段位上：
 
-1. 计算 expA+expB，如果是 normal x normal，就设 expMulAfterShift 等于 expMul；如果是 normal x subnormal，就设 expMulAfterShift 等于 expMul-leadingZeroCount-1；也就是说，expMulAfterShift 是不考虑进位，对结果 normalize 后对应的指数
+1. normal x normal 时，设 expMulAfterShift 等于 expMul；normal x subnormal 时，设 expMulAfterShift 等于 expMul-leadingZeroCount-1。也就是说，expMulAfterShift 是不考虑进位、对结果 normalize 后对应的指数
 2. 如果 expMulAfterShift >= 1，说明结果落在 normal 的指数范围（它是 biased exponent），右移位数就是 mBits（normal x normal）或 mBits-leadingZeroCount-1（normal x subnormal），示意如下：
 
 ```
@@ -1606,7 +1606,7 @@ Right shift by (eMin-mBits)-(expA+expB-2*mBits) = 1 - bias + mBits - expA - expB
 
 再讲讲 round/sticky 位处理的一个 trick。之前的代码都是根据右移位数逐位判断 round 和 sticky。对于 round，有一种更省事的做法：给要右移的数在低位补一位 0，整体右移后，最低位自然就是 round bit。对于 sticky，之前的做法是对原数逐位判断是否会被舍去，再做 orR 规约；更快的做法是，根据右移位数把原数左移，让所有被舍去的位都堆到高位，再对这部分做 orR 规约，时序会比逐位判断好一些。
 
-和之前一样，也要针对进位与不进位两种情况分别计算 round/sticky；此外还要为 tininess after rounding 的计算准备一份 round/sticky。这里不再赘述，具体推导见下面的代码注释。
+和之前一样，也要针对进位与不进位两种情况分别计算 round/sticky；还要为 tininess after rounding 的计算准备一份 round/sticky。这里不再赘述，具体推导见下面的代码注释。
 
 接下来看代码，首先是计算 leading zero count 部分，这里为了统一 normal x normal 和 normal x subnormal 情况，直接计算了 leading zero count+1，这样在 normal x normal 的情况下设为零，可以简化后续的逻辑：
 
@@ -1807,11 +1807,11 @@ Right shift by (eMin-mBits)-(expA+expB-2*mBits) = 1 - bias + mBits - expA - expB
 | fp32 Latency (ns) | 1.16 | 1.02 | 0.98 | 0.94 | 0.80 |
 | fp32 Area (um^2)  | 432  | 435  | 439  | 439  | 441  |
 
-能看出来的趋势是：在功能一致的前提下，V5 到 V9 的延迟在稳步下降，有时也会付出一定的面积代价；不同格式下，各版本面积和延迟的变化也不太一样，还有优化空间。当然，这只是当前设定（工艺库、频率）下的结论；换个工艺库，结论可能就完全不同。这里主要展示优化延迟的思路。
+能看出来，功能一致的前提下，V5 到 V9 的延迟在稳步下降，有时也会付出一定的面积代价。不同格式下，各版本面积和延迟的变化也不太一样，还有优化空间。当然，这只是当前设定（工艺库、频率）下的结论；换个工艺库，结论可能就完全不同。这里主要展示优化延迟的思路。
 
 ## 小结
 
-到这里，这篇《动手写一个 FPU（1）》就结束了。经过九个版本的迭代，最终写出了一个符合 IEEE 754 的浮点乘法单元。虽然浮点乘法单元算是 FPU 里比较简单的部件，但需要考虑各种 corner case 和时序优化，还是有一定开发难度的。希望通过这篇博客，你能理解计算机里的浮点运算是怎样实现的。
+到这里，这篇《动手写一个 FPU（1）》就结束了。经过九个版本的迭代，写出了一个符合 IEEE 754 的浮点乘法单元。浮点乘法单元算是 FPU 里比较简单的部件，但各种 corner case 和时序优化还是有不少坑。希望这篇博客能帮你弄明白计算机里的浮点运算到底是怎么实现的。
 
 ## 参考
 
