@@ -1778,9 +1778,9 @@ Right shift by (eMin-mBits)-(expA+expB-2*mBits) = 1 - bias + mBits - expA - expB
       // The product with the discarded low bits lifted to the top of the word.
       // The amount reaches 2*mBits + 3, one past the top product bit, so the
       // shift needs one extra bit and the slice drops what leaves the product.
-      val mulUpShifted = Wire(UInt((fmt.mBits * 2 + 2).W))
-      mulUpShifted := (step2.mul << stickyShift)(fmt.mBits * 2 + 1, 0)
-      val stickyNoShiftOne = mulUpShifted.orR
+      val mulLeftShifted = Wire(UInt((fmt.mBits * 2 + 2).W))
+      mulLeftShifted := (step2.mul << stickyShift)(fmt.mBits * 2 + 1, 0)
+      val stickyNoShiftOne = mulLeftShifted.orR
       // With the shift one bit more, the round bit joins the sticky.
       val stickyBitAfterShift =
         Mux(
