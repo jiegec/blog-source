@@ -64,6 +64,145 @@ right shift b:
 2. 把对齐后的尾数相加或相减
 3. 重新规格化，得到最终结果
 
+## 第一版：仅支持正 normal 浮点和 round toward zero
+
+首先来实现浮点加法的第一版，仅支持两个正的 normal 浮点求和，并且只支持 round toward zero 的 rounding mode。既然只有加法，那就按照上面所说的方法，分如下几步进行实现：
+
+首先，找到 A 和 B 中指数更大的那一个，这里把 X 设置为指数更大的那一个，Y 设置为另一个，同时把指数和尾数的表示恢复出来：
+
+```scala
+  val step1 = prefix("step1") {
+    new {
+      // Split the operands into sign, exponent, and mantissa.
+      val (signA, expA, manA) = fmt.decompose(io.a)
+      val (signB, expB, manB) = fmt.decompose(io.b)
+
+      // Sort A and B by exponent: the larger exponent becomes X and the
+      // smaller becomes Y (A becomes X on ties), so expX >= expY.
+      // signX/signY are 1 bit, expX/expY are eBits, and manX/manY are mBits.
+      val signX = Wire(UInt(1.W))
+      val expX = Wire(UInt(fmt.eBits.W))
+      val manX = Wire(UInt(fmt.mBits.W))
+      val signY = Wire(UInt(1.W))
+      val expY = Wire(UInt(fmt.eBits.W))
+      val manY = Wire(UInt(fmt.mBits.W))
+      when(expA < expB) {
+        // B has the larger exponent field.
+        signX := signB
+        expX := expB
+        manX := manB
+        signY := signA
+        expY := expA
+        manY := manA
+      }.otherwise {
+        // A has the larger or equal exponent field.
+        signX := signA
+        expX := expA
+        manX := manA
+        signY := signB
+        expY := expB
+        manY := manB
+      }
+
+      // Convert the biased exponent field to an unbiased exponent.
+      // expXActual/expYActual are SInt(eBits), ranging over [eMin, eMax] =
+      // [1 - bias, bias] for normal inputs.  For fp32: 8 bits, [-126, 127].
+      val expXActual = expX.asSInt - fmt.bias.S
+      val expYActual = expY.asSInt - fmt.bias.S
+
+      // Restore the implicit leading one.  manXActual and manYActual are
+      // mBits+1 bits wide and lie in [2^mBits, 2^(mBits+1)).
+      val manXActual = manX + (1 << fmt.mBits).U
+      val manYActual = manY + (1 << fmt.mBits).U
+    }
+  }
+```
+
+既然 X 是指数更大的那一个，接下来要做的就是，让 Y 的尾数进行右移，右移的尾数就是二者指数之差。右移之后，就可以和 X 的尾数进行求和：
+
+```scala
+  val step2 = prefix("step2") {
+    new {
+      // Align Y to X by right-shifting it by expXActual - expYActual.
+      // rightShift: UInt(eBits).
+      val rightShift = (step1.expXActual - step1.expYActual).asUInt
+      // manYAfterShift is mBits+1 bits wide.  V1 is RTZ, so the bits shifted
+      // out of Y are simply discarded.
+      val manYAfterShift = step1.manYActual >> rightShift
+      // Add the aligned mantissas.  +& preserves the carry bit, so sum is
+      // mBits+2 bits wide.
+      val sum = step1.manXActual +& manYAfterShift
+    }
+  }
+```
+
+求和以后，因为都是正的 normal 浮点，只需要考虑两种情况：如果进位，那么尾数就要右移一位，选取进位之后的 mBits 位作为尾数，同时指数是 X 的指数加一；如果不进位，那就用最高位的一后面的 mBits 位作为尾数，同时指数就是 X 的指数：
+
+```
+Case 1:
+  a.aaaaaaa x 2^expX
++ b.bbbbbbb x 2^expY
+-------------------------------
+  c.ccccccc x 2^expX
+
+Case 2:
+  a.aaaaaaa x 2^expX
++ b.bbbbbbb x 2^expY
+-------------------------------
+ c.ccccccc  x 2^(expX+1)
+```
+
+```scala
+  val step3 = prefix("step3") {
+    new {
+      // Normalize the sum into [1, 2).  carry = sum[mBits+1] is set when the
+      // sum is in [2, 4).
+      //
+      // Example with mBits = 2: 1.10b + 1.10b = 11.00b.
+      // sum = 0b110 + 0b110 = 0b1100, carry = sum[3] = 1,
+      // resMan = sum[2:1] = 0b10, expAdj = expXActual + 1.
+      val carry = step2.sum(fmt.mBits + 1)
+      // resMan stores the mBits mantissa bits below the leading one.  It is
+      // sum[mBits:1] when carry == 1 and sum[mBits-1:0] otherwise.
+      val resMan = Mux(
+        carry,
+        step2.sum(fmt.mBits, 1),
+        step2.sum(fmt.mBits - 1, 0)
+      )
+      // expAdj is the adjusted unbiased exponent, SInt(eBits).
+      // Underflow/overflow are ignored.
+      val expAdj = Mux(carry, step1.expXActual + 1.S, step1.expXActual)
+    }
+  }
+```
+
+最后，再把指数的 bias 加回去，组装回浮点数：
+
+```scala
+  val step4 = prefix("step4") {
+    new {
+      // Add the bias and pack the result.  For a normal result, the biased
+      // exponent is in [1, 2*bias] (fp32: [1, 254]).
+      val resExp = step3.expAdj + fmt.bias.S
+
+      // Always positive.
+      val resSign = false.B
+      io.res := fmt.compose(
+        resSign,
+        // Keep the low eBits bits as the exponent field.  Overflow is not
+        // handled here.
+        resExp.asUInt(fmt.eBits - 1, 0),
+        step3.resMan
+      )
+
+      // Exception flags are not implemented.
+      io.flags := FloatFlags.zero
+    }
+  }
+```
+
+这样就完成了第一版的浮点加法单元。
+
 ## 参考
 
 最后给出一些文档，供实现时参考：
