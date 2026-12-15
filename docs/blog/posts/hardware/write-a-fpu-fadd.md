@@ -1434,6 +1434,178 @@ Case 3:
       val stickyBitOrig = (manYPad & stickyMask).orR
 ```
 
+## 第十版：让指数带有 bias，把 overflow 检测挪到各 case 当中
+
+在之前的代码里，先把指数的 bias 去掉，最后计算完再把 bias 加回来，一来一去，浪费了一些实现。但如果简单地把所有指数都带上 bias，会出现新的时序问题：指数不带 bias 的时候，要判断溢出，就是看 exp 是否大于 bias，由于 bias 是 2^eBits-1，而判断一个数是否比 2^eBits-1 大很容易，只要看 eBits 这一位就行。但是，如果指数带了 bias，判断溢出的时候，就看 exp 是否大于 2*bias，即 2^(eBits+1)-2，此时判断起来就比较费劲，要看 eBits+1 这一位，还得看是否等于 2^(eBits+1)-1。一来一去，可能还得不偿失。
+
+为了解决这个问题，还是参考之前的思路：既然有各个 path，每个 path 里还有多个 case，那就根据每个 case 分别判断 overflow，最后再整合一下，这个延迟不就被隐藏了吗？而且，一些 case 下还不可能出现溢出，那就更加简化了。
+
+这就是第十版的改动，首先，直接存带 bias 的指数：
+
+```scala
+  val step1 = prefix("step1") {
+    new {
+      // Split the operands into sign, exponent, and mantissa.
+      val (signA, expA, manA) = fmt.decompose(io.a)
+      val (signB, expB, manB) = fmt.decompose(io.b)
+
+      // Classify the operands.
+      val (isZeroA, isSubnormalA, isInfA, isNaNA, isQNaNA, isSNaNA) =
+        fmt.classify(expA, manA)
+      val (isZeroB, isSubnormalB, isInfB, isNaNB, isQNaNB, isSNaNB) =
+        fmt.classify(expB, manB)
+
+      // Use isSubnormalOrZeroA instead of isSubnormalA has better timing: only need to check against exp, not man
+      // Also useful when zero is not considered and subnormal must be detected, e.g. in far path.
+      val isSubnormalOrZeroA = expA === 0.U
+      val isSubnormalOrZeroB = expB === 0.U
+
+      // Restore the implicit leading one for normal inputs.  manAActual and
+      // manBActual are mBits+1 bits wide; normal values have bit mBits set.
+      val manAActual = Mux(isSubnormalOrZeroA, manA, manA + (1 << fmt.mBits).U)
+      val manBActual = Mux(isSubnormalOrZeroB, manB, manB + (1 << fmt.mBits).U)
+
+      // Sort A and B by exponent field: A becomes X on ties.  Zero/subnormal
+      // fields are mapped to 1 (biased eMin) before the comparison and the
+      // difference, so expDiff is the true exponent difference even at the
+      // subnormal/min-normal boundary.
+      val signX = Wire(UInt(1.W))
+      val manXActual = Wire(UInt((fmt.mBits + 1).W))
+      val signY = Wire(UInt(1.W))
+      val manYActual = Wire(UInt((fmt.mBits + 1).W))
+      val expDiff = Wire(UInt(fmt.eBits.W))
+      val expXBiased = Wire(UInt(fmt.eBits.W))
+      val expYBiased = Wire(UInt(fmt.eBits.W))
+      val expAField = Mux(isSubnormalOrZeroA, 1.U, expA)
+      val expBField = Mux(isSubnormalOrZeroB, 1.U, expB)
+      val expDiffSigned =
+        expAField.pad(fmt.eBits + 1).asSInt -
+          expBField.pad(fmt.eBits + 1).asSInt
+      val bLarger = expDiffSigned < 0.S
+      when(bLarger) {
+        // B has the larger exponent.
+        signX := signB
+        manXActual := manBActual
+        signY := signA
+        manYActual := manAActual
+        expXBiased := expBField
+        expYBiased := expAField
+        expDiff := (-expDiffSigned).asUInt(fmt.eBits - 1, 0)
+      }.otherwise {
+        // A has the larger or equal exponent.
+        signX := signA
+        manXActual := manAActual
+        signY := signB
+        manYActual := manBActual
+        expXBiased := expAField
+        expYBiased := expBField
+        expDiff := expDiffSigned.asUInt(fmt.eBits - 1, 0)
+      }
+
+      // Different signs mean that the mantissas are subtracted.
+      val subtract = signA =/= signB
+    }
+  }
+```
+
+在 far path，针对三个 case 分别进行 overflow 的判断：
+
+```scala
+      expXWide := step1.expXBiased.pad(fmt.eBits + 1).asSInt
+      // Biased exponent fields of infinity and of the largest finite exponent.
+      // Overflow is detected from the pre-round exponent and the separate
+      // rounding carry, before a normalization case is selected.
+      val infExp = fmt.expInf.pad(fmt.eBits + 1).asSInt
+      val maxFiniteExp = fmt.expMaxFinite.pad(fmt.eBits + 1).asSInt
+      // Round one normalization case and return its
+      // (mantissa, exponent, roundBit, stickyBit, overflow) result.
+      def roundCase(
+          man: UInt,
+          baseExp: SInt
+      ): (UInt, SInt, Bool, Bool, Bool) = {
+        val mantissa = man(fmt.mBits + 2, 3)
+        val roundBit = man(2)
+        val stickyBit = man(1) || man(0)
+        val increment = Common.roundingLogic(
+          io.roundingMode,
+          resSign,
+          roundBit,
+          stickyBit,
+          mantissa(0)
+        )
+        val carry = increment && mantissa.andR
+        val roundedMan = mantissa + increment
+        val roundedExp = baseExp + Mux(carry, 1.S, 0.S)
+        val caseOverflow =
+          baseExp === infExp || (carry && baseExp === maxFiniteExp)
+        (roundedMan, roundedExp, roundBit, stickyBit, caseOverflow)
+      }
+
+      // Round all three normalization cases in parallel so rounding does not
+      // wait for case selection.
+      val (
+        case1RoundedMan,
+        case1Exp,
+        case1Round,
+        case1Sticky,
+        case1Overflow
+      ) =
+        roundCase(case1Man, expXWide + 1.S)
+      val (
+        case2RoundedMan,
+        case2Exp,
+        case2Round,
+        case2Sticky,
+        case2Overflow
+      ) =
+        roundCase(case2Man, expXWide)
+      val (
+        case3RoundedMan,
+        case3Exp,
+        case3Round,
+        case3Sticky,
+        case3Overflow
+      ) =
+        roundCase(case3Man, expXWide - 1.S)
+
+      val resManFinal = Wire(UInt(fmt.mBits.W))
+      val expAdj = Wire(SInt((fmt.eBits + 1).W))
+      val overflow = Wire(Bool())
+      // Round/sticky bits for the inexact flag; rounding has already been
+      // applied above.
+      val roundBitAfterShift = Wire(Bool())
+      val stickyBitAfterShift = Wire(Bool())
+      resManFinal := Mux1H(
+        Seq(case1, case2, case3),
+        Seq(case1RoundedMan, case2RoundedMan, case3RoundedMan)
+      )
+      expAdj := Mux1H(
+        Seq(case1, case2, case3),
+        Seq(case1Exp, case2Exp, case3Exp)
+      )
+      roundBitAfterShift := Mux1H(
+        Seq(case1, case2, case3),
+        Seq(case1Round, case2Round, case3Round)
+      )
+      stickyBitAfterShift := Mux1H(
+        Seq(case1, case2, case3),
+        Seq(case1Sticky, case2Sticky, case3Sticky)
+      )
+      overflow := Mux1H(
+        Seq(case1, case2, case3),
+        Seq(case1Overflow, case2Overflow, case3Overflow)
+      )
+```
+
+close path 里，因为是减法，所以不可能出现 overflow，所以 overflow 只可能来自于 far path：
+
+```scala
+      // The close path is subtraction and cannot overflow.
+      val overflow = Mux(useFar, step2_far.overflow, false.B)
+```
+
+这样就进一步优化了时序。
+
 ## 参考
 
 最后给出一些文档，供实现时参考：
