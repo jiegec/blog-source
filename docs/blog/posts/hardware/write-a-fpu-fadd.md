@@ -721,6 +721,236 @@ G 对应 guard，也就是 Y 对齐后被舍去的最高位；R 是 round，Y �
 
 这样，就成功通过 far path 和 close path 的处理，在硬件开销较小的情况下，通过分类讨论，实现了正确的计算。
 
+## 第四版：支持 zero、infinity 和 NaN
+
+第四版，把最后缺失的 zero、infinity 和 NaN 的支持补上，分为两部分：一是检测指数是否溢出，如果溢出了，结果要设为 infinity，此时需要扩展部分指数计算的位数，从而能否检测是否溢出了；二是处理输入的几种特殊情况，给出相应的结果。过程和浮点乘法类似，这里就不赘述了，直接给出判断各特殊情况的代码：
+
+```scala
+  val step4 = prefix("step4") {
+    new {
+      // Biased exponent of the finite result.
+      val resExp = Wire(UInt(fmt.eBits.W))
+
+      // Mantissa of the finite result; overflow uses the maxFinite mantissa.
+      val resManFinal = Wire(UInt(fmt.mBits.W))
+
+      // Handle exponent overflow.  Select infinity or the largest finite
+      // value from the rounding mode and result sign:
+      //   RNE: infinity
+      //   RNA: infinity
+      //   RUP: +infinity, -maxFinite
+      //   RDN: +maxFinite, -infinity
+      //   RTZ: maxFinite
+      // maxFinite has biased exponent 2^eBits-2 and all-ones mantissa.
+      // step3.expAdj is one bit wider than the exponent field, so overflow is
+      // still visible here.
+      when(step3.expAdj > fmt.eMax.S) {
+        // Overflow result depends on the rounding mode and sign.
+        when(io.roundingMode === RoundingMode.RDN) {
+          // Toward negative infinity.
+          when(step3.resSign === 0.U) {
+            // Positive result: maxFinite.
+            resExp := fmt.expMaxFinite
+            resManFinal := fmt.manMaxFinite
+          }.otherwise {
+            // Negative result: infinity.
+            resExp := fmt.expInf
+            resManFinal := fmt.manInf
+          }
+        }.elsewhen(io.roundingMode === RoundingMode.RUP) {
+          // Toward positive infinity.
+          when(step3.resSign === 0.U) {
+            // Positive result: infinity.
+            resExp := fmt.expInf
+            resManFinal := fmt.manInf
+          }.otherwise {
+            // Negative result: maxFinite.
+            resExp := fmt.expMaxFinite
+            resManFinal := fmt.manMaxFinite
+          }
+        }.elsewhen(io.roundingMode === RoundingMode.RTZ) {
+          // Toward zero: maxFinite.
+          resExp := fmt.expMaxFinite
+          resManFinal := fmt.manMaxFinite
+        }.otherwise {
+          // RNE/RNA: infinity.
+          resExp := fmt.expInf
+          resManFinal := fmt.manInf
+        }
+      }.otherwise {
+        // Convert the unbiased exponent back to the biased field.
+        resExp := (step3.expAdj + fmt.bias.S).asUInt
+        resManFinal := step3.resManFinal
+      }
+
+      // Select the final result from the special-value cases.  NaN has
+      // priority, then infinity, then zero; otherwise use the finite path.
+      // Every branch below assigns all three fields.
+      // Widths: finalSign 1 bit, finalExp eBits, finalMan mBits.
+      val finalSign = Wire(Bool())
+      val finalExp = Wire(UInt(fmt.eBits.W))
+      val finalMan = Wire(UInt(fmt.mBits.W))
+      when(step1.isNaNA || step1.isNaNB) {
+        // A or B is NaN: canonical qNaN.
+        finalSign := false.B
+        finalExp := fmt.expQNaN
+        finalMan := fmt.manQNaN
+      }.elsewhen(step1.isInfA && step1.isInfB) {
+        // A and B are both infinity: infinity if same sign, qNaN otherwise.
+        when(step1.signA === step1.signB) {
+          finalSign := step1.signA
+          finalExp := fmt.expInf
+          finalMan := fmt.manInf
+        }.otherwise {
+          finalSign := false.B
+          finalExp := fmt.expQNaN
+          finalMan := fmt.manQNaN
+        }
+      }.elsewhen(step1.isInfA) {
+        // A is infinity, B is not: infinity with sign of A.
+        finalSign := step1.signA
+        finalExp := fmt.expInf
+        finalMan := fmt.manInf
+      }.elsewhen(step1.isInfB) {
+        // B is infinity, A is not: infinity with sign of B.
+        finalSign := step1.signB
+        finalExp := fmt.expInf
+        finalMan := fmt.manInf
+      }.elsewhen(step1.isZeroA && step1.isZeroB) {
+        // Both operands are zero: same-sign zeros keep their sign; opposite
+        // signs produce +0, except under RDN where the result is -0.
+        when(step1.signA === step1.signB) {
+          finalSign := step1.signA
+          finalExp := fmt.expZero
+          finalMan := fmt.manZero
+        }.otherwise {
+          finalSign := io.roundingMode === RoundingMode.RDN
+          finalExp := fmt.expZero
+          finalMan := fmt.manZero
+        }
+      }.elsewhen(step1.isZeroA) {
+        // A is zero, B is not: use B.
+        finalSign := step1.signB
+        finalExp := step1.expB
+        finalMan := step1.manB
+      }.elsewhen(step1.isZeroB) {
+        // B is zero, A is not: use A.
+        finalSign := step1.signA
+        finalExp := step1.expA
+        finalMan := step1.manA
+      }.otherwise {
+        // Both operands are finite non-zero.
+        finalSign := step3.resSign
+        finalExp := resExp
+        finalMan := resManFinal
+      }
+      io.res := fmt.compose(
+        finalSign,
+        finalExp,
+        finalMan
+      )
+
+      // Exception flags are not implemented.
+      io.flags := FloatFlags.zero
+    }
+  }
+```
+
+## 第五版：支持 exception flags
+
+到了第五版，把 exception flags 的支持加上：
+
+- invalid：输入出现了 SNaN，或者出现了正无穷加负无穷
+- overflow：指数溢出到 infinity
+- inexact：结果不精确（round 或者 sticky 非零），或者 overflow
+
+比较特别的是，其余两种 exception flags 不可能算出来：
+
+- divide_by_zero：加法当然不会出现除以零的情况
+- underflow：underflow 的定义是 tiny 并且 inexact，对于浮点加法，如果结果是 subnormal，那么它一定是精确的，因为不可能出现比 subnormal 的 LSB 还小的数参与到加法当中来，所以不可能 tiny 和 inexact 同时成立，所以 overflow 总是不成立
+
+有了这个推导了以后，浮点加法单元的 exception flags 计算比浮点乘法要简单的多：
+
+```scala
+      // Default every flag to zero; only the branches below raise one.
+      io.flags := FloatFlags.zero
+
+      // Select the final result from the special-value cases.  NaN has
+      // priority, then infinity, then zero; otherwise use the finite path.
+      // Every branch below assigns all three fields.
+      // Widths: finalSign 1 bit, finalExp eBits, finalMan mBits.
+      val finalSign = Wire(Bool())
+      val finalExp = Wire(UInt(fmt.eBits.W))
+      val finalMan = Wire(UInt(fmt.mBits.W))
+      when(step1.isNaNA || step1.isNaNB) {
+        // A or B is NaN: canonical qNaN.
+        finalSign := false.B
+        finalExp := fmt.expQNaN
+        finalMan := fmt.manQNaN
+        // A signaling NaN makes the operation invalid; a quiet NaN does not.
+        io.flags.invalid := step1.isSNaNA || step1.isSNaNB
+      }.elsewhen(step1.isInfA && step1.isInfB) {
+        // A and B are both infinity: infinity if same sign, qNaN otherwise.
+        when(step1.signA === step1.signB) {
+          finalSign := step1.signA
+          finalExp := fmt.expInf
+          finalMan := fmt.manInf
+        }.otherwise {
+          finalSign := false.B
+          finalExp := fmt.expQNaN
+          finalMan := fmt.manQNaN
+          // Adding opposite-signed infinities is invalid.
+          io.flags.invalid := true.B
+        }
+      }.elsewhen(step1.isInfA) {
+        // A is infinity, B is not: infinity with sign of A.
+        finalSign := step1.signA
+        finalExp := fmt.expInf
+        finalMan := fmt.manInf
+      }.elsewhen(step1.isInfB) {
+        // B is infinity, A is not: infinity with sign of B.
+        finalSign := step1.signB
+        finalExp := fmt.expInf
+        finalMan := fmt.manInf
+      }.elsewhen(step1.isZeroA && step1.isZeroB) {
+        // Both operands are zero: same-sign zeros keep their sign; opposite
+        // signs produce +0, except under RDN where the result is -0.
+        when(step1.signA === step1.signB) {
+          finalSign := step1.signA
+          finalExp := fmt.expZero
+          finalMan := fmt.manZero
+        }.otherwise {
+          finalSign := io.roundingMode === RoundingMode.RDN
+          finalExp := fmt.expZero
+          finalMan := fmt.manZero
+        }
+      }.elsewhen(step1.isZeroA) {
+        // A is zero, B is not: use B.
+        finalSign := step1.signB
+        finalExp := step1.expB
+        finalMan := step1.manB
+      }.elsewhen(step1.isZeroB) {
+        // B is zero, A is not: use A.
+        finalSign := step1.signA
+        finalExp := step1.expA
+        finalMan := step1.manA
+      }.otherwise {
+        // Both operands are finite non-zero.
+        finalSign := step3.resSign
+        finalExp := resExp
+        finalMan := resManFinal
+
+        // Overflow is always inexact; otherwise any discarded bit is.
+        io.flags.overflow := step3.expAdj > fmt.eMax.S
+        io.flags.inexact := step3.roundBitAfterShift ||
+          step3.stickyBitAfterShift || io.flags.overflow
+        // Underflow is not assigned: for addition it is always zero, as
+        // explained in the class comment.
+      }
+```
+
+到这里，通过五个版本的迭代，给出了一个符合 IEEE754 标准的浮点加法单元，支持所有类型的输入和输出，所有的 rounding mode 和 exception flag。接下来，就要开始优化时序了。
+
 ## 参考
 
 最后给出一些文档，供实现时参考：
