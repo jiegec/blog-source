@@ -66,9 +66,9 @@ right shift b:
 
 ## 第一版：仅支持正 normal 浮点和 round toward zero
 
-首先来实现浮点加法的第一版，仅支持两个正的 normal 浮点求和，并且只支持 round toward zero 的 rounding mode。既然只有加法，那就按照上面所说的方法，分如下几步进行实现：
+先来实现第一版：只支持两个正的 normal 浮点相加，rounding mode 也只支持 round toward zero。既然只有加法，那就按上面说的方法分几步来做：
 
-首先，找到 A 和 B 中指数更大的那一个，这里把 X 设置为指数更大的那一个，Y 设置为另一个，同时把指数和尾数的表示恢复出来：
+第一步，找出 A 和 B 中指数更大的那个，记为 X，另一个记为 Y；同时把指数和尾数还原出来：
 
 ```scala
   val step1 = prefix("step1") {
@@ -118,7 +118,7 @@ right shift b:
   }
 ```
 
-既然 X 是指数更大的那一个，接下来要做的就是，让 Y 的尾数进行右移，右移的尾数就是二者指数之差。右移之后，就可以和 X 的尾数进行求和：
+X 是指数更大的那个，接下来把 Y 的尾数右移，右移的位数就是二者指数之差；再把移位后的尾数和 X 的尾数相加：
 
 ```scala
   val step2 = prefix("step2") {
@@ -136,7 +136,7 @@ right shift b:
   }
 ```
 
-求和以后，因为都是正的 normal 浮点，只需要考虑两种情况：如果进位，那么尾数就要右移一位，选取进位之后的 mBits 位作为尾数，同时指数是 X 的指数加一；如果不进位，那就用最高位的一后面的 mBits 位作为尾数，同时指数就是 X 的指数：
+求和之后，因为都是正的 normal 浮点数，只需要考虑两种情况：如果产生进位，尾数就要右移一位，取进位后的 mBits 位作为结果尾数，指数是 X 的指数加一；如果没有进位，就取最高位 1 后面的 mBits 位作为结果尾数，指数就是 X 的指数：
 
 ```
 Case 1:
@@ -176,7 +176,7 @@ Case 2:
   }
 ```
 
-最后，再把指数的 bias 加回去，组装回浮点数：
+最后把指数的 bias 加回去，重新组装成浮点数：
 
 ```scala
   val step4 = prefix("step4") {
@@ -205,9 +205,9 @@ Case 2:
 
 ## 第二版：给第一版增加所有 rounding mode 支持
 
-接下来的第二版，在第一版的基础上，增加剩下四种 rounding mode 的支持。回忆浮点乘法的时候，为了实现各种 rounding mode，需要维护 round bit 和 sticky bit。其中 round bit 是被舍去的最高位，也就是 1/2 LSB，sticky bit 是被舍去的其余位数。
+第二版在第一版的基础上，把剩下四种 rounding mode 也补上。回忆一下浮点乘法：为了实现各种 rounding mode，需要维护 round bit 和 sticky bit。其中 round bit 是被舍去的最高位，也就是 1/2 LSB；sticky bit 是被舍去的其余位的按位或。
 
-还是考虑进位和不进位的两种情况，看看 round bit 和 sticky bit 都是如何计算的。首先是不进位的情况：
+还是分进位和不进位两种情况，看看 round bit 和 sticky bit 分别怎么算。先看不进位的情况：
 
 ```
 Case 1:
@@ -218,7 +218,7 @@ Case 1:
           ^123
 ```
 
-`^` 所指的就是尾数的 LSB，后面的被舍去的两位都来自 Y，那么根据定义，round bit 就是 1 指向的那一位，sticky bit 就是 2 和 3 指向的这两位的 OR。因此这种情况下，只需要根据右移的尾数，也就是两个指数之差，决定从 Y 的尾数里选取那些位来计算 round bit 和 sticky bit：
+`^` 指向的是结果尾数的 LSB，后面标出的三位都来自 Y。按定义，round bit 就是 1 指向的那一位，sticky bit 就是 2 和 3 指向的这两位的按位或。所以这种情况下，只需要根据右移的位数，也就是两个指数之差，从 Y 的尾数里选取对应的位来计算 round bit 和 sticky bit：
 
 ```scala
       // roundBit is Y's first discarded bit, at position rightShift-1.
@@ -237,7 +237,7 @@ Case 1:
         .reduce(_ || _)
 ```
 
-接下来看另一种情况，如果进位了：
+接下来看进位的情况：
 
 ```
 Case 2:
@@ -248,7 +248,7 @@ Case 2:
          ^1234
 ```
 
-这个时候，LSB 是上一种情况更左一位，round bit 变成了原来的 LSB（1 指向的数字），sticky bit 变成了了原来的 round bit（2 指向的数字）或上原来的 sticky bit（3 和 4 指向的数值的 OR）：
+进位之后，结果尾数取的是更高一位的那段，LSB 也就比上一种情况更靠左一位：round bit 变成了原来的 LSB（1 指向的位），sticky bit 则是原来的 round bit（2 指向的位）再或上原来的 sticky bit（3 和 4 指向的两位的 OR）：
 
 ```scala
       // When carry == 1, sum[0] is the first discarded bit after the
@@ -260,9 +260,9 @@ Case 2:
         Mux(carry, step2.stickyBit | step2.roundBit, step2.stickyBit)
 ```
 
-无论哪种情况，Y 最低的几位，总是和 X 的 000 求和，所以这部分结果就等于 Y 对应的这几位，且这部分只会参与到 rounding 当中，不需要参与加法，而且 round bit 和 sticky bit 也可以比较容易地计算出来。
+无论哪种情况，Y 最低的这几位都只和 X 补上的 000 相加，结果就等于 Y 对应的这几位。这部分只用来计算 rounding，不直接影响保留的尾数，round bit 和 sticky bit 也就很好算了。
 
-接下来，就是计算是否需要实际加一，然后加一如果带来了进位，还需要进一步调整指数：
+接下来计算要不要给尾数加一；如果加一又带来进位，指数还得再调整一次：
 
 ```scala
       // Decide whether to increment the truncated mantissa.  The increment is
@@ -289,7 +289,7 @@ Case 2:
         Mux(carry || carryAfterPlus, step1.expXActual + 1.S, step1.expXActual)
 ```
 
-这里用一个 Mux 来同时处理加法进位和因加一导致的进位两种情况的指数求和，这是因为：两种情况不会同时发生，加法进位以后，低位不可能是全一，所以再加一次一不会导致第二次的进位。
+这里用一个 Mux 就能同时处理加法进位和加一带来的进位这两种情况的指数调整：两种进位不会同时发生。加法进位之后，如果保留下来的尾数全是 1（比如 bf16 中两个指数相同的 `1.1111111` 相加，得到 `11.1111110`，归一化后是 `1.1111111 × 2^(exp+1)`；此时 `carry = 1`，保留的 `resMan` 全是 1，但 `rightShift = 0`，没有任何位被舍去，`roundBit` 和 `stickyBit` 都是 0，`increment = 0`），被舍去的位就一定都是 0，也就不会再加一；只要被舍去的位里有一个 1，尾数就不可能全是 1，加一也不会再进位。
 
 ## 参考
 
