@@ -1175,6 +1175,138 @@ Case 3:
       ).pad(fmt.mBits + 3).asSInt
 ```
 
+## 第八版：把移位挪到对 Y 取相反数之前
+
+在 far path，之前的做法是，如果是减法，就让 Y 先取相反数，再右移，这样就是一个取反和一个加一，然后再移位。这个过程的关键路径比较长，但实际上，可以把移位挪到对 Y 取反之前：先右移，再取相反数，但是，怎么计算 guard/round/sticky 位就变成了一个比较重要的问题。
+
+如果是先取相反数再移位，guard/round/sticky 是在这个相反数的基础上取的；而如果先移位，那么 guard/round/sticky 就是在原数上取的。所以就要看，取相反数，也就是取反加一这个操作，会怎么影响 guard/round/sticky。
+
+假设 Y 的尾数最后几位是 abcdefg，其中 abc 是要留下来的，那么 guard bit 就是 d，round bit 就是 e，sticky bit 就是 f 或上 g。
+
+接下来要取相反数，那就是先取反再加一，讨论一下各种情况：
+
+1. f 和 g 都等于零，原来的 sticky bit 就是 0，那么取反以后，f 和 g 都等于一，那么在加一的时候，就会进位到 round bit 这一位上；所以更高位的 round bit 和 sticky bit 就是在取反的基础上，还得把进位给加上来
+2. f 和 g 至少一个是一，原来的 sticky bit 就是 1，那么取反以后，f 和 g 至少有一个是零，在加一的时候，进位不会进位到 round bit 这一位上，同时新的 sticky bit 一定是 1，因为至少有一个是 一；然后更高位的 round bit 和 sticky bit 就是单纯取反
+
+为了把上面两种情况统一到一起，可以用这种方式来计算通解：把 abcdeS 当成一个整体，去取反和加一，再从结果里提取出要留下来的 abc 的部分、guard、round 和 sticky bit。其中 S 是原来的 sticky bit，也就是 f 或上 g。
+
+验证一下上面说的两种情况：
+
+1. f 和 g 都等于 0，那么 S 也等于 0，abcdeS 就是 abcde0，取反加一，那就是 abcde 每一位取反，然后最低位的 0 取反加一会产生进位，这个进位会进位到 round，如果 round 继续进位就到 guard，这个规律是符合对原数取相反数的规则的
+2. f 和 g 至少一个等于 1，那么 S 等于 1，abcdeS 就是 abcde1，取反加一，那就是 abcdef 每一位取反，然后最低位是 1，此时 guard 和 round 正好都是原来的取反，新的 sticky bit 还是 1，计算结果也是正确的
+
+于是通过这种方法，就可以把移位挪到对 Y 取相反数之前，缩短关键路径。
+
+更进一步，还做了一个优化：之前的 sticky bit 的计算方法是看每一位是否会被参与到 OR 当中，这里换成另一种写法：用位运算计算出哪些位会参与到 sticky bit 的或当中。如果移位的位数过多，整个 Y 的尾数都会被舍去，那么就拿 Y 本身来 orR；如果移位的位数没有超过 Y 的尾数的宽度，那就把 Y 的尾数左移若干位，再取最低的 mBits+1 位，这样就把要参与到 sticky bit 的位给留了下来，再进行一个 orR。另一种写法是，把左移改成计算出一个 mask，用 mask 与 Y 的尾数取 AND 再进行 orR，也是可以的。
+
+下面就是这两个优化的相关代码，注释里也重新推导了这个过程：
+
+```scala
+      // Far-path Y alignment without pre-negating Y.
+      //
+      // Core idea: align Y as a fixed-point number first, then negate that
+      // aligned value.  This works because guard/round/sticky completely
+      // describe the discarded low bits as far as rounding is concerned, and
+      // two's-complement negation of the aligned value keeps those bits
+      // correct.
+      //
+      // Let d = expDiff, H = Y >> d, and R = Y mod 2^d.  The magnitude
+      // aligned to X is the fixed-point value
+      //
+      //   A = H + R / 2^d.
+      //
+      // Addition uses A.  Subtraction uses -A, i.e. the two's-complement
+      // negation of the same aligned fixed-point value.  Negating after
+      // alignment is not the same as negating Y and then shifting, which is
+      // why guard/round/sticky need a careful treatment.
+      //
+      // We keep only the top two bits of R plus an OR of the rest:
+      //
+      //   Y = ... a b c d e f g   (MSB ... LSB)
+      //   d = 4
+      //   H = abc
+      //   guard = d, round = e, sticky = S = f | g
+      //
+      // The aligned addend is then represented as
+      //
+      //   C = Cat(H, guard, round, S) = Cat(abcde, S).
+      //
+      // For addition, C is the addend.  For subtraction, compute ~C + 1.
+      //
+      // Why S is enough for the negation:
+      //
+      //   S == 0: every discarded bit is 0.  Complementing C makes the low
+      //   S bit 1, so the +1 propagates through it into round and, if needed,
+      //   further left.  The carry gives the correct two's-complement result:
+      //
+      //     ~Cat(abcde, 0) + 1 = Cat(~(abcde) + 1, 0)
+      //
+      //   S == 1: at least one discarded bit is 1, so complementing C makes
+      //   some bit below round 0.  The +1 stops there instead of reaching
+      //   round.  Guard and round are simply complemented, and sticky stays 1:
+      //
+      //     ~Cat(abcde, 1) + 1 = Cat(~(abcde), 1)
+      //
+      // In both cases the low three bits of ~C + 1 are the correct
+      // guard/round/sticky of -A, and the upper bits are the shifted negative
+      // mantissa.  This is exactly the fixed-point negation of A, so no
+      // separate subtractor for Y is needed.  It also holds when Y is shifted
+      // out completely: S becomes the OR of all Y bits, and ~C + 1 produces
+      // the all-ones representation of a tiny negative addend.
+
+      val manXPad =
+        step1.manXActual.pad(fmt.mBits + 2)
+      val manYPad =
+        Cat(step1.manYActual.pad(fmt.mBits + 2), 0.U(2.W))
+
+      // Logical shift of the magnitude.  Bits 1 and 0 are guard and round.
+      // The bits shifted out below them are not lost: they are OR-ed into
+      // stickyBitOrig.  For expDiff == 0/1 (addition only) the two appended
+      // zeros make guard/round come out as 0/0 or Y[0]/0.  If expDiff is
+      // larger than the padded width, the shifted magnitude becomes zero.
+      val manYAfterShift =
+        manYPad >> step1.expDiff
+
+      // OR of the Y bits below round before the shift; in the example above
+      // this is f | g.  Lifting those bits to the top of the word with one
+      // left shift avoids a comparison per bit.  For expDiff < 3 there are no
+      // bits below round and the shift drops every bit.  When Y is shifted out
+      // completely the amount is clamped to 0, so all Y bits are OR-ed.
+      val stickyShift = Wire(UInt(log2Ceil(fmt.mBits + 4).W))
+      stickyShift := Mux(
+        step1.expDiff > (fmt.mBits + 3).U,
+        0.U,
+        (fmt.mBits + 3).U - step1.expDiff
+      )
+      val manYUpShifted = Wire(UInt((fmt.mBits + 1).W))
+      manYUpShifted := (step1.manYActual << stickyShift)(fmt.mBits, 0)
+      val stickyBitOrig = manYUpShifted.orR
+
+      // Place sticky below guard/round, so one conditional negate handles all
+      // three discarded bits together.  The low bits of manYCat are
+      // [guard, round, sticky].
+      val manYCat = Cat(manYAfterShift, stickyBitOrig)
+
+      // Addition keeps the shifted magnitude.  Subtraction computes
+      // ~manYCat + 1.  The +1 may carry into round, guard, or the high bits,
+      // or may stop at sticky; in all cases the resulting low three bits are
+      // the guard/round/sticky of the negative addend.
+      val manYFinal =
+        Mux(step1.subtract, ~manYCat, manYCat) + step1.subtract.asUInt
+
+      // After the optional negation, bits 2, 1, and 0 are guard, round, and
+      // sticky; the bits above them are the aligned mantissa.
+      val guardBit = manYFinal(2)
+      val roundBit = manYFinal(1)
+      val stickyBit = manYFinal(0)
+
+      // Drop the low three bits and add the aligned mantissa.  X and the
+      // high part of Y both fit in mBits+2 bits, and their sum also fits,
+      // including the carry into bit mBits+1.  The guard/round/sticky bits
+      // stay in manYFinal for the rounding step below.
+      val sum = manXPad + manYFinal(fmt.mBits + 4, 3)
+```
+
 ## 参考
 
 最后给出一些文档，供实现时参考：
