@@ -1132,6 +1132,49 @@ G 对应 guard，也就是 Y 对齐后被舍去的最高位；R 是 round，Y �
   }
 ```
 
+## 第七版：小的时序优化
+
+第七版在第六版上，做了两个小的时序优化：
+
+首先，在判断输入是 subnormal 还是 normal 的时候，由于 zero 是后续单独处理的，而判断 subnormal 又需要同时检查 exp 和 man，这里可以改成只检查 exp，也就是 subnormal 或 zero 都当成 subnormal 来处理，优化时序的同时，结果也还是正确的：
+
+```scala
+      // Use isSubnormalOrZeroA instead of isSubnormalA has better timing: only need to check against exp, not man
+      // Also useful when zero is not considered and subnormal must be detected, e.g. in far path.
+      val isSubnormalOrZeroA = expA === 0.U
+      val isSubnormalOrZeroB = expB === 0.U
+
+      // Convert the biased exponent field to an unbiased exponent.
+      // expAActual/expBActual are SInt(eBits), ranging over [eMin, eMax] =
+      // [1 - bias, bias] for normal/subnormal inputs.  For fp32: 8 bits,
+      // [-126, 127].
+      val expAActual =
+        Mux(isSubnormalOrZeroA, (1 - fmt.bias).S, expA.asSInt - fmt.bias.S)
+      val expBActual =
+        Mux(isSubnormalOrZeroB, (1 - fmt.bias).S, expB.asSInt - fmt.bias.S)
+
+      // Restore the implicit leading one for normal inputs.  manAActual and
+      // manBActual are mBits+1 bits wide; normal values have bit mBits set.
+      val manAActual = Mux(isSubnormalOrZeroA, manA, manA + (1 << fmt.mBits).U)
+      val manBActual = Mux(isSubnormalOrZeroB, manB, manB + (1 << fmt.mBits).U)
+
+      // Use isSubnormalOrZeroA instead of isSubnormalA for better timing. Since
+      // zero is handled separately, it is okay to do so.
+      val bothSubnormal = step1.isSubnormalOrZeroA && step1.isSubnormalOrZeroB
+```
+
+其次，在 close path 里，expDiff <= 1，需要根据 expDiff 是 0 还是 1 决定 X 的尾数左移一位还是不动。之前的做法是，比较 expDiff 是否等于 0，但实际上，因为它只有两种可能，只比较最低位可以了：
+
+```scala
+      val manXSigned = Mux(
+        step1.expDiff(
+          0
+        ) === 0.U, // since expDiff can only be 0 or 1, checking the LSB is enough
+        step1.manXActual,
+        step1.manXActual << 1
+      ).pad(fmt.mBits + 3).asSInt
+```
+
 ## 参考
 
 最后给出一些文档，供实现时参考：
