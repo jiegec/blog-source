@@ -140,16 +140,16 @@ right shift b:
 
 ```
 Case 1:
-  a.aaaaaaa x 2^expX
-+ b.bbbbbbb x 2^expY
+  x.xxxxxxx x 2^expX
++ y.yyyyyyy x 2^expY
 -------------------------------
-  c.ccccccc x 2^expX
+  z.zzzzzzz x 2^expX
 
 Case 2:
-  a.aaaaaaa x 2^expX
-+ b.bbbbbbb x 2^expY
+  x.xxxxxxx x 2^expX
++ y.yyyyyyy x 2^expY
 -------------------------------
- c.ccccccc  x 2^(expX+1)
+ z.zzzzzzz  x 2^(expX+1)
 ```
 
 ```scala
@@ -202,6 +202,94 @@ Case 2:
 ```
 
 这样就完成了第一版的浮点加法单元。
+
+## 第二版：给第一版增加所有 rounding mode 支持
+
+接下来的第二版，在第一版的基础上，增加剩下四种 rounding mode 的支持。回忆浮点乘法的时候，为了实现各种 rounding mode，需要维护 round bit 和 sticky bit。其中 round bit 是被舍去的最高位，也就是 1/2 LSB，sticky bit 是被舍去的其余位数。
+
+还是考虑进位和不进位的两种情况，看看 round bit 和 sticky bit 都是如何计算的。首先是不进位的情况：
+
+```
+Case 1:
+  x.xxxxxxx000 x 2^expX
++ 0.00yyyyyyyy x 2^expX
+-------------------------------
+  z.zzzzzzzyyy x 2^expX
+          ^123
+```
+
+`^` 所指的就是尾数的 LSB，后面的被舍去的两位都来自 Y，那么根据定义，round bit 就是 1 指向的那一位，sticky bit 就是 2 和 3 指向的这两位的 OR。因此这种情况下，只需要根据右移的尾数，也就是两个指数之差，决定从 Y 的尾数里选取那些位来计算 round bit 和 sticky bit：
+
+```scala
+      // roundBit is Y's first discarded bit, at position rightShift-1.
+      val roundBit = WireInit(false.B)
+      for (i <- 0 until (fmt.mBits + 1)) {
+        when(rightShift === (i + 1).U) {
+          roundBit := step1.manYActual(i)
+        }
+      }
+
+      // stickyBit is the OR of all Y bits below the round bit.
+      val stickyBit = (Seq
+        .tabulate(fmt.mBits + 1) { i =>
+          Mux(rightShift > (i + 1).U, step1.manYActual(i), false.B)
+        })
+        .reduce(_ || _)
+```
+
+接下来看另一种情况，如果进位了：
+
+```
+Case 2:
+  x.xxxxxxx000 x 2^expX
++ 0.00yyyyyyyy x 2^expX
+-------------------------------
+ z.zzzzzzzzyyy  x 2^(expX+1)
+         ^1234
+```
+
+这个时候，LSB 是上一种情况更左一位，round bit 变成了原来的 LSB（1 指向的数字），sticky bit 变成了了原来的 round bit（2 指向的数字）或上原来的 sticky bit（3 和 4 指向的数值的 OR）：
+
+```scala
+      // When carry == 1, sum[0] is the first discarded bit after the
+      // addition; otherwise the first discarded bit comes from Y's alignment.
+      val roundBit = Mux(carry, step2.sum(0), step2.roundBit)
+      // When carry == 1, Y's old round bit is below sum[0], so it becomes
+      // sticky.
+      val stickyBit =
+        Mux(carry, step2.stickyBit | step2.roundBit, step2.stickyBit)
+```
+
+无论哪种情况，Y 最低的几位，总是和 X 的 000 求和，所以这部分结果就等于 Y 对应的这几位，且这部分只会参与到 rounding 当中，不需要参与加法，而且 round bit 和 sticky bit 也可以比较容易地计算出来。
+
+接下来，就是计算是否需要实际加一，然后加一如果带来了进位，还需要进一步调整指数：
+
+```scala
+      // Decide whether to increment the truncated mantissa.  The increment is
+      // one bit and may carry out of the mantissa.
+      val increment = Common.roundingLogic(
+        io.roundingMode,
+        step1.signA,
+        roundBit,
+        stickyBit,
+        resMan(0)
+      )
+      // resManAfterPlus: mBits+1.
+      val resManAfterPlus = resMan +& increment
+
+      // On mantissa carry, clear the mantissa and increment the exponent.
+      // resManFinal: mBits.
+      val carryAfterPlus = resManAfterPlus(fmt.mBits)
+      val resManFinal =
+        Mux(carryAfterPlus, 0.U(fmt.mBits.W), resManAfterPlus(fmt.mBits - 1, 0))
+
+      // expAdj is the adjusted unbiased exponent, SInt(eBits).
+      // Underflow/overflow are ignored.
+      val expAdj =
+        Mux(carry || carryAfterPlus, step1.expXActual + 1.S, step1.expXActual)
+```
+
+这里用一个 Mux 来同时处理加法进位和因加一导致的进位两种情况的指数求和，这是因为：两种情况不会同时发生，加法进位以后，低位不可能是全一，所以再加一次一不会导致第二次的进位。
 
 ## 参考
 
