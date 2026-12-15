@@ -291,6 +291,58 @@ Case 2:
 
 这里用一个 Mux 就能同时处理加法进位和加一带来的进位这两种情况的指数调整：两种进位不会同时发生。加法进位之后，如果保留下来的尾数全是 1（比如 bf16 中两个指数相同的 `1.1111111` 相加，得到 `11.1111110`，归一化后是 `1.1111111 × 2^(exp+1)`；此时 `carry = 1`，保留的 `resMan` 全是 1，但 `rightShift = 0`，没有任何位被舍去，`roundBit` 和 `stickyBit` 都是 0，`increment = 0`），被舍去的位就一定都是 0，也就不会再加一；只要被舍去的位里有一个 1，尾数就不可能全是 1，加一也不会再进位。
 
+## 第三版：支持负数和 subnormal
+
+第三版就要支持 subnormal，也要支持浮点减法，比如正数加负数。此时，考虑几种情况：
+
+- normal + subnormal 的处理过程基本和 normal + normal 一样，只是 subnormal 的尾数不再补充开头的一
+- subnormal + subnormal 或 subnormal - subnormal，这种情况下要看是否溢出到了 normal 范围，如果溢出了，那指数一定是 eMin，不会进位到更高的指数；如果没溢出，那么结果还是 subnormal
+- normal - normal/subnormal，此时可能出现尾数的抵消，需要数抵消后的尾数的 leading zero，左移并重新 normalize
+
+这里主要的麻烦在于，如何计算 rounding。对于浮点加法，rounding 只需要考虑被移出去的低位，再根据进位与否来调整，不需要真的把低位的求和算出来，时序比较友好；对于浮点减法，需要等减法算完之后，才知道 leading one 在哪，指数应该是多少，再去找哪里是 LSB，计算 round 和 sticky bit，这就比较复杂，时序不要做。
+
+针对浮点减法，这里就要利用二进制减法的特性，进行分类讨论：
+
+第一种情况，expX >= expY + 2，此时 X 肯定是 normal，那么无论怎么减，leading one 要么不动，最多只需要右移一位（`1.10-0.01=1.01`，`1.00-0.01=0.11`）：
+
+```
+Case 1:
+  1.xxxxxxx000 x 2^expX
+- 0.00yyyyyyyy x 2^expX
+-------------------------------
+  1.zzzzzzzzzz x 2^expX
+          ^123
+
+Case 2:
+  1.xxxxxxx000 x 2^expX
+- 0.00yyyyyyyy x 2^expX
+-------------------------------
+   1.zzzzzzzzz x 2^(expX-1)
+           ^12
+```
+
+此时，rounding 比较简单，根据这两种情况分别算一下 round 和 sticky bit 即可。
+
+第二种情况，expX - expY <= 1，也就是说 expX = expY + 1 或者 expX = expY，这种情况下，可能出现很多个 leading zero，但与此同时，被舍去的位数就特别少了：
+
+```
+Case 1:
+  x.xxxxxxx x 2^expX
+- y.yyyyyyy x 2^expX
+-------------------------------
+  z.zzzzzzz x 2^expX
+
+Case 2:
+  x.xxxxxxx  x 2^expX
+- y.yyyyyyy  x 2^expX
+-------------------------------
+   z.zzzzzz0 x 2^(expX-1)
+```
+
+因此，两种情况下，都不需要计算出精确的尾数和或差，而是可以快速地计算出 rounding 所需的 round 和 sticky bit。
+
+如果要计算出精确的尾数和差，这个硬件复杂度可能很高，因为要精确计算，就要左移 X 的尾数，通过补零和 Y 的指数对齐，由于 expX 和 expY 的差值可能会很大，可能需要给 X 补充很多零，这样这个加法器的宽度会很宽。有了精确的和之后，再计算 leading zero count，再进行 rounding，确实可以实现，但硬件开销很大。所以浮点加法并不这么做。而在低精度（比如 FP8）的点积单元里，想尽量保证中间计算的精度，因为指数位数足够少，才可以这样做，把多个乘积全部对齐到一个指数上，进行精确的求和。
+
 ## 参考
 
 最后给出一些文档，供实现时参考：
