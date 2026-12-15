@@ -20,6 +20,7 @@ ARM 关于 Neoverse V3 微架构有如下公开信息：
 
 - [Arm® Neoverse V3 Core Technical Reference Manual](https://developer.arm.com/documentation/107734/0002/)
 - [Arm Neoverse V3 Software Optimization Guide](https://developer.arm.com/documentation/109678/300/)
+- [Arm AGI : A Disaggregated, Chiplet-Based Server SoC for scalable coherency and memory Bandwidth in the Terabyte/s Era](https://hc2026.hotchips.org/assets/program/conference/day1/HC2026.Arm.DeepakGoel.v1.pdf)
 
 Neoverse V3 与 Cortex X4 高度相似，这里也列出 Cortex X4 的相关信息：
 
@@ -52,7 +53,7 @@ Neoverse V3 (AWS Graviton 5) 的性能测试结果见 [SPEC](../../../benchmark/
 
 ![](./arm-neoverse-v3-fetch-bandwidth.png)
 
-起始 IPC 为 9。Neoverse V3 删除了 MOP Cache，不像 Neoverse V2 那样可以把两条 NOP 合并为一条 MOP 来提高 IPC。虽然是 10-wide Decode，IPC 只能到 9，应该是遇到了其他瓶颈。
+起始 IPC 为 9。Neoverse V3 删除了 MOP Cache，不像 Neoverse V2 那样可以把两条 NOP 合并为一条 MOP 来提高 IPC。虽然是 10-wide Decode，IPC 只能到 9，应该是遇到了其他瓶颈（比如 8-wide Retire？）。
 
 超出 64KB L1 ICache 后，IPC 降到 4，说明 L2 Cache 可以提供每周期 16 字节的取指带宽。
 
@@ -328,7 +329,7 @@ Stride=64B 时出现 Bank Conflict，Stride=128B 时所有 Load 命中同一个 
 
 ### L2 Cache
 
-官方信息：2MB or 3MB, 8-way(2MB) or 12-way(3MB) set associative, 4 banks, PIPT, ECC protected, 64B cacheline
+官方信息：2MB or 3MB, 8-way(2MB) or 12-way(3MB) set associative, 4 banks, PIPT, ECC protected, 64B cacheline, 10-cycle load-to-use, 128B/cycle
 
 ### SVE
 
