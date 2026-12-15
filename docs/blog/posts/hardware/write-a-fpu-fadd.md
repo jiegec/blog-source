@@ -951,6 +951,187 @@ G 对应 guard，也就是 Y 对齐后被舍去的最高位；R 是 round，Y �
 
 到这里，通过五个版本的迭代，给出了一个符合 IEEE754 标准的浮点加法单元，支持所有类型的输入和输出，所有的 rounding mode 和 exception flag。接下来，就要开始优化时序了。
 
+## 第六版：把加法也挪到 far path
+
+在之前的设计里，far path 负责 expDiff >= 2 的情况，close path 负责 expDiff <= 1 的情况。但实际上，far path 对于 expDiff <= 1 但是求和的情况，也是可以支持的：照常右移实现对齐，只需要特判一下 subnormal + subnormal 的情况，此时只需要处理一下进位到最小的 normal 的情况，其余情况可以复用现有代码。
+
+而 close path，如果只负责 expDiff <= 1 且做差的情况，就可以带来优化了：首先，由于是减法，所以不会出现进位；其次，close path 的 rounding 很简单，因为被舍去的位最多只有一位（即最高位的一位置不变的情况下），其他情况下都是精确的。这样，就可以把原来在第三步里，far 和 close 都做完之后，做结果的选择，再做 rounding，改成 far 和 close 分别做 rounding，最后再做结果的选择，此时 close 的 rounding 就可以大大简化，减少关键路径的延迟。
+
+首先来看 far path 的改动，就是增加了 subnormal + subnormal 的特判，然后把原来第三步的 rounding 挪到了 far path 里面：
+
+```scala
+      // Both operands subnormal (and therefore expDiff = 0): the exact sum
+      // has no hidden leading one.  If it reaches bit mBits the result is the
+      // smallest normal; otherwise it is already a subnormal.  No rounding or
+      // normalization is needed in either case.
+      val bothSubnormal = step1.isSubnormalA && step1.isSubnormalB
+      when(bothSubnormal) {
+        resMan := sum(fmt.mBits - 1, 0)
+        resExp := Mux(
+          sum(fmt.mBits),
+          (1 - fmt.bias).S, // smallest normal
+          (-fmt.bias).S
+        ) // subnormal
+        roundBitAfterShift := false.B
+        stickyBitAfterShift := false.B
+      }
+
+      // Decide whether to increment the truncated mantissa.  The increment is
+      // one bit and may carry out of the mantissa.
+      val increment = Common.roundingLogic(
+        io.roundingMode,
+        resSign,
+        roundBitAfterShift,
+        stickyBitAfterShift,
+        resMan(0)
+      )
+      // resManAfterPlus: mBits+1.
+      val resManAfterPlus = resMan +& increment
+
+      // On mantissa carry, clear the mantissa and increment the exponent.
+      // resManFinal: mBits.
+      val carryAfterPlus = resManAfterPlus(fmt.mBits)
+      val resManFinal =
+        Mux(carryAfterPlus, 0.U(fmt.mBits.W), resManAfterPlus(fmt.mBits - 1, 0))
+
+      // expAdj is the adjusted unbiased exponent, SInt(eBits+1).
+      val expAdj =
+        Mux(carryAfterPlus, resExp +& 1.S, resExp)
+```
+
+接着是 close path。首先，由于现在只有减法一种情况，就可以减少一个 Mux。其次，之前的做法是，先求 X-Y，如果结果是负的，再取反。这样比较慢，所以改成了同时计算 X-Y 和 Y-X，再根据 X-Y 的符号位决定用哪一个作为绝对值。。代码：
+
+```scala
+      // Align both mantissas to expY.  X is shifted left by expDiff (0 or 1),
+      // so it can occupy mBits+2 bits; a signed value needs one more bit for
+      // the sign.  Y fits in mBits+3 as a signed value.
+      val manXSigned = Mux(
+        step1.expDiff === 0.U,
+        step1.manXActual,
+        step1.manXActual << 1
+      ).pad(fmt.mBits + 3).asSInt
+      val manYSigned = step1.manYActual.pad(fmt.mBits + 3).asSInt
+
+      // Compute both X-Y and Y-X, then keep the non-negative difference.
+      // Close is subtraction only and |X<<expDiff - Y| < 2^(mBits+2), so the
+      // magnitude fits in mBits+2 bits.  The signed differences still need
+      // mBits+3 bits for their sign.
+      val sumNegative = Wire(Bool())
+      val sumAbsolute = Wire(UInt((fmt.mBits + 2).W))
+      // Compute both differences and keep the non-negative one.  This avoids a
+      // post-addition absolute-value step on the close path.
+      val sum1 = manXSigned -& manYSigned
+      val sum2 = manYSigned -& manXSigned
+      when(sum1 < 0.S) {
+        sumAbsolute := sum2.asUInt
+        sumNegative := true.B
+      }.otherwise {
+        sumAbsolute := sum1.asUInt
+        sumNegative := false.B
+      }
+```
+
+接着，就是上面说的，少了一种进位的情况，然后只有一种情况需要做 rounding，其他情况都是精确的：
+
+```scala
+      when(sumIsZero) {
+        resMan := 0.U
+        // -bias makes step4's + bias produce exponent field 0.
+        resExp := (-fmt.bias).S
+        // result is exact
+        roundBitAfterShift := 0.U
+        stickyBitAfterShift := 0.U
+      }.elsewhen(sumAbsolute(fmt.mBits + 1)) {
+        // Leading one at mBits+1; shift right by one and keep bit 0 as round.
+        val man = sumAbsolute(fmt.mBits, 1)
+        // Use +& so the overflow bit is preserved.
+        resExp := step1.expYActual +& 1.S
+
+        // Consider potential rounding here
+        roundBitAfterShift := sumAbsolute(0)
+        stickyBitAfterShift := 0.U
+        val increment = Common.roundingLogic(
+          io.roundingMode,
+          resSign,
+          roundBitAfterShift,
+          stickyBitAfterShift,
+          man(0)
+        )
+        // It is impossible to overflow, because of subtraction.
+        resMan := Mux(increment, man + 1.U, man)
+      }.otherwise {
+        // Leading one at mBits or below; normalize by shifting left.
+        // Count leading zeros in the range [0, mBits].
+        val leadingZeros = Wire(UInt(log2Ceil(fmt.mBits + 2).W))
+        // Exact zero was handled above, so at least one bit is 1.
+        leadingZeros := DontCare
+        for (i <- 0 until (fmt.mBits + 1)) {
+          when(sumAbsolute(i)) {
+            leadingZeros := (fmt.mBits - i).U
+          }
+        }
+
+        // leadingZeros is unsigned, so pad it before converting to signed.
+        // -& keeps enough width for the underflow of a subnormal result.
+        val expNorm = step1.expYActual -& leadingZeros
+          .pad(log2Ceil(fmt.mBits + 2) + 1)
+          .asSInt
+
+        // Check if the result is in the subnormal range.
+        val outputSubnormal = expNorm < fmt.eMin.S
+        when(outputSubnormal) {
+          // Subnormal result: shift to the subnormal quantum.  The exact sum
+          // is already aligned to expY, so no round/sticky bits are needed.
+          val leftShift = (step1.expYActual - fmt.eMin.S).asUInt
+          resMan := (sumAbsolute << leftShift)(fmt.mBits - 1, 0)
+          // -bias makes step4's + bias produce exponent field 0.
+          resExp := (-fmt.bias).S
+          // result is exact
+          roundBitAfterShift := 0.U
+          stickyBitAfterShift := 0.U
+        }.otherwise {
+          // Normal result: left-normalize the exact sum.  No bits are lost.
+          resMan := (sumAbsolute << leadingZeros)(fmt.mBits - 1, 0)
+          resExp := expNorm
+          // result is exact
+          roundBitAfterShift := 0.U
+          stickyBitAfterShift := 0.U
+        }
+      }
+```
+
+这样，到了第三步里，不再需要做 rounding，直接从两个 path 选择结果即可：
+
+```scala
+  // Select the far/close result.
+  val step3 = prefix("step3") {
+    new {
+      // Path-selection criteria:
+      //   far:   expDiff >= 2, or any addition
+      //   close: expDiff <= 1 and subtraction
+      val useFar = step1.expDiff >= 2.U || !step1.subtract
+
+      val resSign = Mux(useFar, step2_far.resSign, step2_close.resSign)
+
+      // Select result man and exp.
+      val resManFinal = Mux(useFar, step2_far.resManFinal, step2_close.resMan)
+      val expAdj = Mux(useFar, step2_far.expAdj, step2_close.resExp)
+
+      // Select round/sticky bit for inexact detection.
+      val roundBitAfterShift = Mux(
+        useFar,
+        step2_far.roundBitAfterShift,
+        step2_close.roundBitAfterShift
+      )
+      val stickyBitAfterShift = Mux(
+        useFar,
+        step2_far.stickyBitAfterShift,
+        step2_close.stickyBitAfterShift
+      )
+    }
+  }
+```
+
 ## 参考
 
 最后给出一些文档，供实现时参考：
