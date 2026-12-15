@@ -1307,6 +1307,133 @@ Case 3:
       val sum = manXPad + manYFinal(fmt.mBits + 4, 3)
 ```
 
+## 第九版：把 rounding 移动到 mux 之前
+
+之前的 far path，要处理三种情况，分别是进位、不进位以及最高位的一右移一位。三种情况分别做完以后，再进行 rounding 的处理，但是这样延迟会比较高。为了进一步优化时序，就把 rounding 逻辑复制三份，分别针对三种情况进行 rounding 以及进位的处理，然后再根据三种情况选择出结果。由于三种情况是互斥的，可以用 Mux1H 代替一系列的 when/elsewhen/otherwise。由于判断三种情况用的是加法器的高位输出，和 rounding 用的其实是加法的低位，这样 rounding 的逻辑的延迟一定程度上就可以被隐藏掉。
+
+代码：
+
+```scala
+      // Fixed-bit far-path composition.  X is shifted left by 3 so the
+      // three low bits of the sum hold guard/round/sticky.  manYFinal already
+      // has the same low-bit layout and, for subtraction, its two's
+      // complement.
+      val manXAdder = Cat(0.U(1.W), step1.manXActual, 0.U(3.W))
+      val adderResult = manXAdder + manYFinal
+
+      // Classify the normalization by the top two bits of adderResult:
+      //   case1: carry out; leading one at bit mBits+4, exponent expX + 1
+      //   case2: leading one at bit mBits+3, exponent expX
+      //   case3: cancellation; leading one at bit mBits+2, exponent expX - 1
+      val case1 = adderResult(fmt.mBits + 4)
+      val case2 = adderResult(fmt.mBits + 4, fmt.mBits + 3) === 1.U
+      val case3 = adderResult(fmt.mBits + 4, fmt.mBits + 3) === 0.U
+
+      // Mantissa candidates for case1/case2/case3, each laid out as
+      // [hidden, mBits mantissa, round, sticky].
+      val case1Man = Cat(
+        adderResult(fmt.mBits + 4, 2),
+        adderResult(1, 0).orR
+      )
+      val case2Man = Cat(
+        adderResult(fmt.mBits + 3, 1),
+        adderResult(0)
+      )
+      val case3Man = Cat(adderResult(fmt.mBits + 2, 0), 0.U(1.W))
+
+      val resSign = step1.signX
+      val expXWide = Wire(SInt((fmt.eBits + 1).W))
+      expXWide := step1.expXActual
+      // Round one normalization case and return its
+      // (mantissa, exponent, roundBit, stickyBit) result.
+      def roundCase(
+          man: UInt,
+          baseExp: SInt
+      ): (UInt, SInt, Bool, Bool) = {
+        val mantissa = man(fmt.mBits + 2, 3)
+        val roundBit = man(2)
+        val stickyBit = man(1) || man(0)
+        val increment = Common.roundingLogic(
+          io.roundingMode,
+          resSign,
+          roundBit,
+          stickyBit,
+          mantissa(0)
+        )
+        val carry = increment && mantissa.andR
+        val roundedMan = mantissa + increment
+        val roundedExp = baseExp + Mux(carry, 1.S, 0.S)
+        (roundedMan, roundedExp, roundBit, stickyBit)
+      }
+
+      // Round all three normalization cases in parallel so rounding does not
+      // wait for case selection.
+      val (case1RoundedMan, case1Exp, case1Round, case1Sticky) =
+        roundCase(case1Man, expXWide + 1.S)
+      val (case2RoundedMan, case2Exp, case2Round, case2Sticky) =
+        roundCase(case2Man, expXWide)
+      val (case3RoundedMan, case3Exp, case3Round, case3Sticky) =
+        roundCase(case3Man, expXWide - 1.S)
+
+      val resManFinal = Wire(UInt(fmt.mBits.W))
+      val expAdj = Wire(SInt((fmt.eBits + 1).W))
+      // Round/sticky bits for the inexact flag; rounding has already been
+      // applied above.
+      val roundBitAfterShift = Wire(Bool())
+      val stickyBitAfterShift = Wire(Bool())
+      resManFinal := Mux1H(
+        Seq(case1, case2, case3),
+        Seq(case1RoundedMan, case2RoundedMan, case3RoundedMan)
+      )
+      expAdj := Mux1H(
+        Seq(case1, case2, case3),
+        Seq(case1Exp, case2Exp, case3Exp)
+      )
+      roundBitAfterShift := Mux1H(
+        Seq(case1, case2, case3),
+        Seq(case1Round, case2Round, case3Round)
+      )
+      stickyBitAfterShift := Mux1H(
+        Seq(case1, case2, case3),
+        Seq(case1Sticky, case2Sticky, case3Sticky)
+      )
+      // Both operands subnormal: the far path only sees this for addition,
+      // and the exact sum has no hidden leading one.
+      val bothSubnormal = step1.isSubnormalOrZeroA && step1.isSubnormalOrZeroB
+      when(bothSubnormal) {
+        resManFinal := adderResult(fmt.mBits + 2, 3)
+        expAdj := Mux(
+          adderResult(fmt.mBits + 3),
+          (1 - fmt.bias).S,
+          (-fmt.bias).S
+        )
+        roundBitAfterShift := false.B
+        stickyBitAfterShift := false.B
+      }
+```
+
+此外，这个版本也尝试了一下，上面说的另一种 sticky bit 的计算方法：根据移位的尾数，计算出一个 mask，把 mask 和 Y 的尾数取 AND 后再 orR。
+
+代码：
+
+```scala
+      // OR of the Y bits below round before the shift; in the example above
+      // this is f | g.  The mask keeps the low expDiff bits of the padded
+      // magnitude, which leaves exactly the Y bits below the round position.
+      // When expDiff reaches the padded width, the clamped shift selects the
+      // whole magnitude and therefore all Y bits.
+      val manYWidth = manYPad.getWidth
+      val shiftExceedsWidth = step1.expDiff >= manYWidth.U
+      val maskShift =
+        Mux(shiftExceedsWidth, 0.U, manYWidth.U - step1.expDiff)
+      val stickyMask = Mux(
+        shiftExceedsWidth,
+        Fill(manYWidth, 1.U),
+        (~0.U(manYWidth.W) >> maskShift)
+      )
+      val stickyBitOrig = (manYPad & stickyMask).orR
+```
+
 ## 参考
 
 最后给出一些文档，供实现时参考：
