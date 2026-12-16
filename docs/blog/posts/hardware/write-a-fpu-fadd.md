@@ -1606,18 +1606,100 @@ close path 里只有减法，不可能出现 overflow，所以 overflow 只可�
 
 这样就进一步优化了时序。
 
+## 第十一版：用 injection bit 来实现 rounding
+
+在之前的代码里，为了实现 rounding，做法是从被舍去的位里，计算出 round 和 sticky bit，根据 rounding mode，决定是否要加一。这个加一在关键路径上，延迟比较高，有没有办法避免呢？
+
+回想一下，在整数里，如何实现四舍五入？就给一个浮点数加上 0.5 再向下取整，这样如果原来小于 0.5，那就舍去；如果原来等于或者超过 0.5，就会加一。在二进制浮点里，是否可以做类似的事情呢？
+
+答案是可以的，首先把结果、round bit 和 sticky bit 拼接在一起，然后加一个数，这个数要看具体情况：
+
+- 对于 round toward positive，对于正数，那就给 Cat(man, round, sticky) 加上一个 0b11，再从和里去掉最低两位，那么只要 round 或 sticky 至少有一个 1，那就会进位；如果 round 和 sticky 都是 0，加上 0b11 之后，没有进位，那么 man 不变；对于负数，那就加 0b00，无论 round 和 sticky 是什么，都舍去
+- 对于 round toward negative，就和 round toward positive 是类似的，只是在负数的时候加 0b11，正数的时候加 0b00
+- 对于 round toward zero，那就加 0b00，舍去 round 和 sticky
+- 对于 round to nearest, ties away，也就是四舍五入，那就加 0b10，如果 round 是 0，那么加上 0b10 不会进位；如果 round 是 1，加上 0b10 就会进位
+- 对于 round to nearest, ties to even，也是加上 0b10 来实现 round to nearest，但是怎么保证 ties to even 呢？分类讨论一下，如果 man 的最低位是 0，且刚好出现了 tie（round = 1 且 sticky = 0），加上 0b10 后，会产生进位，此时这个进位不会传播到更高位，直接把最低位强制设成零即可；如果 man 的最低位是 1，且出现了 tie，加上 0b10 会产生进位，进位后的 man 确实是偶数；所以要做的就是先加 0b10，在 tie 的时候把 man 最低位强制设置成零
+
+接下来看代码改动。首先是 far path，因为 far path 是维护了 guard, round 和 sticky 三位，原理和上面一样，只不过加的数改成了对应的 0b111 和 0b100：
+
+```scala
+      // Rounding injection constant in the candidate's low G/R/S bits.
+      // Nearest modes inject half an LSB at G, directed modes inject at G and
+      // every lower sticky position when the sign matches the direction, and
+      // truncation injects zero.
+      val injection = Wire(UInt(3.W))
+      injection := 0.U
+      when(
+        io.roundingMode === RoundingMode.RNE ||
+          io.roundingMode === RoundingMode.RNA
+      ) {
+        injection := 4.U
+      }.elsewhen(io.roundingMode === RoundingMode.RUP) {
+        when(resSign === 0.U) {
+          injection := 7.U
+        }
+      }.elsewhen(io.roundingMode === RoundingMode.RDN) {
+        when(resSign === 1.U) {
+          injection := 7.U
+        }
+      }
+```
+
+然后，rounding 就是直接在 man 上加这个 injection bit，然后特殊处理一下 RNE 的 tie 的情况：
+
+```scala
+        val roundBit = man(2)
+        val stickyBit = man(1) || man(0)
+        val roundedWide = man +& injection
+        val roundedBase = roundedWide(fmt.mBits + 2, 3)
+        val roundedMan = Mux(
+          io.roundingMode === RoundingMode.RNE &&
+            roundedWide(2, 0) === 0.U,
+          Cat(roundedBase(fmt.mBits - 1, 1), 0.U(1.W)),
+          roundedBase
+        )
+        val carry = roundedWide(fmt.mBits + 4)
+```
+
+另一边，close path 就更简单了：它只有 round bit，sticky bit 总是零，那么 injection bit 就只能是 0 或者 1：
+
+```scala
+      // The close path's single rounding case has one guard bit and no lower
+      // sticky positions, so injection is a single bit at that guard bit.
+      val closeInjection = Wire(Bool())
+      closeInjection := false.B
+      when(
+        io.roundingMode === RoundingMode.RNE ||
+          io.roundingMode === RoundingMode.RNA
+      ) {
+        closeInjection := true.B
+      }.elsewhen(io.roundingMode === RoundingMode.RUP) {
+        when(resSign === 0.U) {
+          closeInjection := true.B
+        }
+      }.elsewhen(io.roundingMode === RoundingMode.RDN) {
+        when(resSign === 1.U) {
+          closeInjection := true.B
+        }
+      }
+```
+
+这样，就可以进一步优化 rounding 的时序。
+
+## 性能评估
+
 在 [ASAP7](https://github.com/The-OpenROAD-Project/asap7) TT、2GHz 目标下，评估了各版本在不同浮点格式下的面积和延迟（纯组合逻辑，不考虑 pipeline）：
 
-|                   | V5   | V6   | V7   | V8   | V9   | V10  |
-|-------------------|------|------|------|------|------|------|
-| bf16 Latency (ns) | 0.75 | 0.69 | 0.68 | 0.69 | 0.64 | 0.55 |
-| bf16 Area (um^2)  | 147  | 143  | 143  | 135  | 143  | 142  |
-| fp16 Latency (ns) | 0.72 | 0.68 | 0.68 | 0.68 | 0.65 | 0.59 |
-| fp16 Area (um^2)  | 149  | 151  | 146  | 134  | 154  | 155  |
-| tf32 Latency (ns) | 0.79 | 0.76 | 0.70 | 0.73 | 0.69 | 0.62 |
-| tf32 Area (um^2)  | 169  | 173  | 167  | 150  | 174  | 173  |
-| fp32 Latency (ns) | 0.98 | 0.86 | 0.81 | 0.80 | 0.78 | 0.73 |
-| fp32 Area (um^2)  | 303  | 317  | 295  | 274  | 317  | 331  |
+|                   | V5   | V6   | V7   | V8   | V9   | V10  | V11  |
+|-------------------|------|------|------|------|------|------|------|
+| bf16 Latency (ns) | 0.75 | 0.69 | 0.68 | 0.69 | 0.64 | 0.55 | 0.55 |
+| bf16 Area (um^2)  | 147  | 143  | 143  | 135  | 143  | 142  | 128  |
+| fp16 Latency (ns) | 0.72 | 0.68 | 0.68 | 0.68 | 0.65 | 0.59 | 0.58 |
+| fp16 Area (um^2)  | 149  | 151  | 146  | 134  | 154  | 155  | 146  |
+| tf32 Latency (ns) | 0.79 | 0.76 | 0.70 | 0.73 | 0.69 | 0.62 | 0.60 |
+| tf32 Area (um^2)  | 169  | 173  | 167  | 150  | 174  | 173  | 165  |
+| fp32 Latency (ns) | 0.98 | 0.86 | 0.81 | 0.80 | 0.78 | 0.73 | 0.72 |
+| fp32 Area (um^2)  | 303  | 317  | 295  | 274  | 317  | 331  | 289  |
 
 能看出来，功能一致的前提下，V5 到 V10 的延迟整体还是在下降，有时也会付出一定的面积代价，甚至一些格式下还可能出现延迟的反弹。不同格式下，各版本面积和延迟的变化也不太一样，还有优化空间。当然，这只是当前设定（工艺库、频率）下的结论；换个工艺库，结论可能就完全不同。这里主要展示优化延迟的思路。
 
