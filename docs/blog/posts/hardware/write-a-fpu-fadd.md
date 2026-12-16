@@ -1608,19 +1608,19 @@ close path 里只有减法，不可能出现 overflow，所以 overflow 只可�
 
 ## 第十一版：用 injection bit 来实现 rounding
 
-在之前的代码里，为了实现 rounding，做法是从被舍去的位里，计算出 round 和 sticky bit，根据 rounding mode，决定是否要加一。这个加一在关键路径上，延迟比较高，有没有办法避免呢？
+在之前的代码里，为了做 rounding，要先从被舍去的位算出 round 和 sticky bit，再根据 rounding mode 决定是否给尾数加一。这个加一在关键路径上，延迟比较高，有没有办法避开它呢？
 
-回想一下，在整数里，如何实现四舍五入？就给一个浮点数加上 0.5 再向下取整，这样如果原来小于 0.5，那就舍去；如果原来等于或者超过 0.5，就会加一。在二进制浮点里，是否可以做类似的事情呢？
+回想一下，要把一个数四舍五入到整数该怎么做：给它加上 0.5，再向下取整。原来小数部分小于 0.5 就舍去，等于或超过 0.5 就进一。二进制浮点能不能也这样做呢？
 
-答案是可以的，首先把结果、round bit 和 sticky bit 拼接在一起，然后加一个数，这个数要看具体情况：
+答案是可以的。把尾数和 round、sticky 拼在一起，再加上一个数；加多少要看具体情况：
 
-- 对于 round toward positive，对于正数，那就给 Cat(man, round, sticky) 加上一个 0b11，再从和里去掉最低两位，那么只要 round 或 sticky 至少有一个 1，那就会进位；如果 round 和 sticky 都是 0，加上 0b11 之后，没有进位，那么 man 不变；对于负数，那就加 0b00，无论 round 和 sticky 是什么，都舍去
-- 对于 round toward negative，就和 round toward positive 是类似的，只是在负数的时候加 0b11，正数的时候加 0b00
-- 对于 round toward zero，那就加 0b00，舍去 round 和 sticky
-- 对于 round to nearest, ties away，也就是四舍五入，那就加 0b10，如果 round 是 0，那么加上 0b10 不会进位；如果 round 是 1，加上 0b10 就会进位
-- 对于 round to nearest, ties to even，也是加上 0b10 来实现 round to nearest，但是怎么保证 ties to even 呢？分类讨论一下，如果 man 的最低位是 0，且刚好出现了 tie（round = 1 且 sticky = 0），加上 0b10 后，会产生进位，此时这个进位不会传播到更高位，直接把最低位强制设成零即可；如果 man 的最低位是 1，且出现了 tie，加上 0b10 会产生进位，进位后的 man 确实是偶数；所以要做的就是先加 0b10，在 tie 的时候把 man 最低位强制设置成零
+- 对于 round toward positive：正数时，给 Cat(man, round, sticky) 加上 0b11，再去掉和的最低两位。只要 round 或 sticky 至少有一个 1，就会进位；如果两者都是 0，加了 0b11 也不会进位，man 不变。负数时加 0b00，无论 round 和 sticky 是什么都舍去
+- 对于 round toward negative：和 round toward positive 类似，只是负数时加 0b11，正数时加 0b00
+- 对于 round toward zero：加 0b00，舍去 round 和 sticky
+- 对于 round to nearest, ties away（四舍五入）：加 0b10。round 是 0 时不会进位，round 是 1 时就会进位
+- 对于 round to nearest, ties to even：同样加 0b10，但还要保证 tie 时取偶。分两种情况：如果 man 的最低位是 0 且刚好是 tie（round = 1 且 sticky = 0），加 0b10 会产生进位，但这个进位不会传播到更高位，把最低位强制设成 0 即可；如果 man 的最低位是 1 且出现 tie，加 0b10 产生的进位会使 man 变成偶数。所以只要先加 0b10，再在 tie 的情况下把 man 的最低位强制设为 0
 
-接下来看代码改动。首先是 far path，因为 far path 是维护了 guard, round 和 sticky 三位，原理和上面一样，只不过加的数改成了对应的 0b111 和 0b100：
+接下来看代码改动。首先是 far path：它保留的是 guard、round 和 sticky 三位，原理和上面一样，只不过加的数改成了对应的 0b111 和 0b100：
 
 ```scala
       // Rounding injection constant in the candidate's low G/R/S bits.
@@ -1645,7 +1645,7 @@ close path 里只有减法，不可能出现 overflow，所以 overflow 只可�
       }
 ```
 
-然后，rounding 就是直接在 man 上加这个 injection bit，然后特殊处理一下 RNE 的 tie 的情况：
+于是 rounding 就变成直接在 man 上加 injection，再特殊处理一下 RNE 的 tie：
 
 ```scala
         val roundBit = man(2)
@@ -1661,7 +1661,7 @@ close path 里只有减法，不可能出现 overflow，所以 overflow 只可�
         val carry = roundedWide(fmt.mBits + 4)
 ```
 
-另一边，close path 就更简单了：它只有 round bit，sticky bit 总是零，那么 injection bit 就只能是 0 或者 1：
+另一边，close path 就更简单了：它只有 round bit，sticky bit 总是零，那么 injection 就只能是 0 或者 1：
 
 ```scala
       // The close path's single rounding case has one guard bit and no lower
@@ -1701,13 +1701,13 @@ close path 里只有减法，不可能出现 overflow，所以 overflow 只可�
 | fp32 Latency (ns) | 0.98 | 0.86 | 0.81 | 0.80 | 0.78 | 0.73 | 0.72 |
 | fp32 Area (um^2)  | 303  | 317  | 295  | 274  | 317  | 331  | 289  |
 
-能看出来，功能一致的前提下，V5 到 V10 的延迟整体还是在下降，有时也会付出一定的面积代价，甚至一些格式下还可能出现延迟的反弹。不同格式下，各版本面积和延迟的变化也不太一样，还有优化空间。当然，这只是当前设定（工艺库、频率）下的结论；换个工艺库，结论可能就完全不同。这里主要展示优化延迟的思路。
+能看出来，在功能一致的前提下，V5 到 V11 的延迟整体还是在下降，有时也会付出一定的面积代价，甚至一些格式下还可能出现延迟的反弹。不同格式下，各版本面积和延迟的变化也不太一样，还有优化空间。当然，这只是当前设定（工艺库、频率）下的结论；换个工艺库，结论可能就完全不同。这里主要展示优化延迟的思路。
 
 实际上，这里还没有做 leading zero anticipation，也就是在 close path，直接根据两个尾数预测结果的 leading zero count，这也是一个常见的浮点加法单元的优化。
 
 ## 小结
 
-到这里，这篇《动手写一个 FPU（2）》就结束了。经过十个版本的迭代，写出了一个符合 IEEE 754 标准的浮点加法单元。浮点加法的难点主要在于 dual path 的设计，以及分别针对 far path 和 close path 优化时要做的各种取舍。希望这篇博客能帮你弄明白计算机里的浮点运算到底是怎么实现的。
+到这里，这篇《动手写一个 FPU（2）》就结束了。经过十一个版本的迭代，写出了一个符合 IEEE 754 标准的浮点加法单元。浮点加法的难点主要在于 dual path 的设计，以及分别针对 far path 和 close path 优化时要做的各种取舍。希望这篇博客能帮你弄明白计算机里的浮点运算到底是怎么实现的。
 
 ## 参考
 
