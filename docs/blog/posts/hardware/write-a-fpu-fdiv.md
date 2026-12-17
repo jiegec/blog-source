@@ -431,6 +431,241 @@ categories:
       }
 ```
 
+## 第四版：支持零、infinity、NaN，做溢出检查
+
+这部分和浮点乘法、浮点加法类似，这里就不再赘述，按照标准的规定实现就好。
+
+溢出检查：
+
+```scala
+      // resManFinal: mBits; overflow uses all ones for maxFinite.
+      val resManFinal = Wire(UInt(fmt.mBits.W))
+
+      // resExp: UInt(eBits). In the normal/subnormal path this is the
+      // biased exponent [0, 2*bias] (fp32: [0, 254]); overflow overrides it
+      // with the infinity exponent.
+      val resExp = Wire(UInt(fmt.eBits.W))
+
+      // Handle exponent overflow. Select infinity or the largest finite
+      // value from the rounding mode and result sign:
+      //   RNE: infinity
+      //   RNA: infinity
+      //   RUP: +infinity, -maxFinite
+      //   RDN: +maxFinite, -infinity
+      //   RTZ: maxFinite
+      // maxFinite has biased exponent 2^eBits-2 and all-ones mantissa.
+      when(expDivAdjAfterPlus > fmt.eMax.S) {
+        // Overflow result depends on the rounding mode and sign.
+        when(io.roundingMode === RoundingMode.RDN) {
+          // Toward negative infinity.
+          when(step1.resSign === 0.U) {
+            // Positive result: maxFinite.
+            resExp := fmt.expMaxFinite
+            resManFinal := fmt.manMaxFinite
+          }.otherwise {
+            // Negative result: infinity.
+            resExp := fmt.expInf
+            resManFinal := fmt.manInf
+          }
+        }.elsewhen(io.roundingMode === RoundingMode.RUP) {
+          // Toward positive infinity.
+          when(step1.resSign === 0.U) {
+            // Positive result: infinity.
+            resExp := fmt.expInf
+            resManFinal := fmt.manInf
+          }.otherwise {
+            // Negative result: maxFinite.
+            resExp := fmt.expMaxFinite
+            resManFinal := fmt.manMaxFinite
+          }
+        }.elsewhen(io.roundingMode === RoundingMode.RTZ) {
+          // Toward zero: maxFinite.
+          resExp := fmt.expMaxFinite
+          resManFinal := fmt.manMaxFinite
+        }.otherwise {
+          // RNE/RNA: infinity.
+          resExp := fmt.expInf
+          resManFinal := fmt.manInf
+        }
+      }.otherwise {
+        // Convert the unbiased exponent back to the biased field.
+        resExp := (expDivAdjAfterPlus + fmt.bias.S).asUInt
+        resManFinal := Mux(
+          carryAfterPlus,
+          0.U,
+          resManAfterPlus(fmt.mBits - 1, 0)
+        )
+      }
+```
+
+处理各种特殊的值：
+
+```scala
+      // Select the final result from the special-value cases. NaN has
+      // priority, then infinity, then zero; otherwise use the finite path.
+      // Every branch below assigns all three fields.
+      // Widths: finalSign 1 bit, finalExp eBits, finalMan mBits.
+      val finalSign = Wire(Bool())
+      val finalExp = Wire(UInt(fmt.eBits.W))
+      val finalMan = Wire(UInt(fmt.mBits.W))
+      when(step1.isZeroA) {
+        // A is zero.
+        when(step1.isZeroB || step1.isNaNB) {
+          // 0 / 0 or 0 / NaN: qNaN.
+          finalSign := false.B
+          finalExp := fmt.expQNaN
+          finalMan := fmt.manQNaN
+        }.otherwise {
+          // 0 / finite, or 0 / infinity: signed zero.
+          finalSign := step1.resSign
+          finalExp := fmt.expZero
+          finalMan := fmt.manZero
+        }
+      }.elsewhen(step1.isInfA) {
+        // A is infinity.
+        when(step1.isInfB || step1.isNaNB) {
+          // infinity / infinity, or infinity / NaN: qNaN.
+          finalSign := false.B
+          finalExp := fmt.expQNaN
+          finalMan := fmt.manQNaN
+        }.otherwise {
+          // infinity / finite, or infinity / zero: signed infinity.
+          finalSign := step1.resSign
+          finalExp := fmt.expInf
+          finalMan := fmt.manInf
+        }
+      }.elsewhen(step1.isNaNA) {
+        // A is NaN: canonical qNaN.
+        finalSign := false.B
+        finalExp := fmt.expQNaN
+        finalMan := fmt.manQNaN
+      }.otherwise {
+        // A is finite non-zero.
+        when(step1.isZeroB) {
+          // finite / zero: signed infinity.
+          finalSign := step1.resSign
+          finalExp := fmt.expInf
+          finalMan := fmt.manInf
+        }.elsewhen(step1.isInfB) {
+          // finite / infinity: signed zero.
+          finalSign := step1.resSign
+          finalExp := fmt.expZero
+          finalMan := fmt.manZero
+        }.elsewhen(step1.isNaNB) {
+          // finite / NaN: canonical qNaN.
+          finalSign := false.B
+          finalExp := fmt.expQNaN
+          finalMan := fmt.manQNaN
+        }.otherwise {
+          // Both operands are finite non-zero.
+          finalSign := step1.resSign
+          finalExp := resExp
+          finalMan := resManFinal
+        }
+      }
+      io.res := fmt.compose(
+        finalSign,
+        finalExp,
+        finalMan
+      )
+
+      // Not implemented.
+      io.flags := FloatFlags.zero
+```
+
+## 第五版：支持五种 exception flags 计算
+
+浮点除法单元的 exception flags 计算和浮点乘法类似，唯一的区别就是，浮点除法确实会计算出 divide by zero 异常，检查起来也很简单。这里也不再赘述，给出相关代码：
+
+计算 tininess before rounding：
+
+```scala
+      // Set for every exact quotient below 2^eMin.
+      // This is the tininess-before-rounding candidate used in step6.
+      val tinyAfterShift = WireDefault(false.B)
+
+      // True when the exact quotient is below 2^eMin. Rounding may still
+      // produce the smallest normal.
+      val outputSubnormal = step3.expAdj < (1 - fmt.bias).S
+      when(outputSubnormal) {
+        // The exact quotient is below 2^eMin; rounding may still promote it
+        // to the smallest normal.
+        tinyAfterShift := true.B
+      }
+```
+
+计算 tiny after rounding：
+
+```scala
+      // Tininess after rounding.
+      //
+      // IEEE 754 rounds at the destination precision with an unbounded
+      // exponent before testing for tininess. This is not the same as the
+      // coarser subnormal grid used by step4, so decide from step3:
+      //
+      //   expAdj <  eMin - 1: always tiny
+      //   expAdj >  eMin - 1: never tiny
+      //   expAdj == eMin - 1: only an all-ones resMan can carry into 2.0
+      val tinyAfterRound = Wire(Bool())
+      when(step3.expAdj < (fmt.eMin - 1).S) {
+        // Strictly below half the smallest normal: always tiny.
+        tinyAfterRound := true.B
+      }.elsewhen(step3.expAdj > (fmt.eMin - 1).S) {
+        // At or above the smallest normal: never tiny.
+        tinyAfterRound := false.B
+      }.otherwise {
+        // expAdj == eMin - 1: only an all-ones significand can carry.
+        when(step3.resMan === ((1 << fmt.mBits) - 1).U) {
+          // Recompute the increment from step4 RS at normal precision.
+          // This is the rounding that can cross into the smallest normal.
+          val incrementForTiny = Common.roundingLogic(
+            io.roundingMode,
+            step1.resSign,
+            step4.roundBit,
+            step4.stickyBit,
+            step3.resMan(0)
+          )
+
+          // Increment => carry to 2.0, i.e. the smallest normal, so not
+          // tiny. No increment => the unbounded result is still below the
+          // smallest normal, so tiny.
+          tinyAfterRound := !incrementForTiny
+        }.otherwise {
+          // No carry is possible, so the unbounded result remains below the
+          // smallest normal.
+          tinyAfterRound := true.B
+        }
+      }
+```
+
+剩下就是一些特判：
+
+- 0 / 0 或 infinity / infinity 或出现 sNaN，设置 invalid 异常
+- B 是 0 的时候，设置 divide by zero 异常
+
+到这里，就写出了一个符合 IEEE754 的浮点除法单元。
+
+## 从纯组合逻辑到多周期
+
+但是，如果你去观察商用 CPU 的浮点除法指令，你会发现它们通常是用多周期而非流水线实现的，这是有原因的。
+
+在 [ASAP7](https://github.com/The-OpenROAD-Project/asap7) TT、2GHz 目标下，评估第五版在 FP32 格式下的面积和延迟，结果如下：
+
+- 面积：1044 um^2
+- 延迟：4.99 nm
+
+可见用纯组合逻辑实现，面积和延迟都太大了，主要的问题就在于每一轮的商的计算，是把一系列相同的逻辑，串行起来做。如果把这部分逻辑改成一个多周期的状态机，每个周期进行一轮或多轮的更新，就可以大大降低每个周期内的延迟，面积也因为复用少了很多。
+
+因此，很多商用 CPU 的浮点除法指令，它的延迟是可变的，以 [Loongson LA664](https://jia.je/LoongPerf/analysis/floating-point-division/) 为例，它的浮点除法指令的延迟大概是这样组成的：
+
+1. 如果 A 和 B 是特殊值，或者计算结果是特殊值，那就是一个固定的周期数
+2. 如果 A 或 B 是 subnormal，需要耗费额外的一个周期来 normalize，然后完成下面的计算
+3. 如果 A 除以 B 的商是精确的，也就是从某一轮开始，余数就变成零了，这时候状态机就可以提前结束迭代，节省一些周期
+4. 如果 A 除以 B 的商无法精确表示，也就是余数一直不等于零，那么状态机就要一直迭代，直到计算出所有需要的位数，就像上面组合逻辑实现的那样，周期数会很多，正比于 mBits
+5. 特别地，如果商是 subnormal，那么计算到 subnormal 的 LSB 及其 rounding 的时候，也可以提前结束，不用把整个商算出来再截断
+
+这样，就在面积可控的情况下，实现了一个多周期的浮点除法单元，并且在一些已经可以提前确定结果的情况下，减少延迟。
+
 ## 参考
 
 最后给出一些文档，供实现时参考：
