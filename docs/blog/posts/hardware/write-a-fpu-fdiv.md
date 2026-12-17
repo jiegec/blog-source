@@ -87,7 +87,7 @@ categories:
 
 为啥要把第一轮和后续区分开？其实就是因为，第一轮的余数可能会比 B 更大，而之后每轮的余数都比 B 更小，那么左移以后减去 manBActual，能保证还是 mBits+1 的位宽。
 
-这样多轮下来，就可以得到商的每一位。由于结果也需要 mBits+1 位的有效数字，至少也需要 mBits+1 轮，给出 mBits+1 位的商。但是，在 manAActual < manBActual 的情况下，会出现商的最高位是 0 的情况，比如 `1.01 / 1.10 = 0.xx`，但可以保证的是，这种情况下第二轮的商肯定是 1，因为 manAActual 乘二以后，肯定会比 manBActual 更大。此时，商就要重新 normalize，因此需要多循环一轮，得到 mBits+2 位的商。
+这样多伦下来，就可以得到商的每一位。由于结果也需要 mBits+1 位的有效数字，至少也需要 mBits+1 轮，给出 mBits+1 位的商。但是，在 manAActual < manBActual 的情况下，会出现商的最高位是 0 的情况，比如 `1.01 / 1.10 = 0.xx`，但可以保证的是，这种情况下第二轮的商肯定是 1，因为 manAActual 乘二以后，肯定会比 manBActual 更大。此时，商就要重新 normalize，因此需要多循环一轮，一共是 mBits+2 轮，得到 mBits+2 位的商。
 
 对应到代码上：
 
@@ -172,6 +172,126 @@ categories:
         // exponent wraps and is outside the supported domain.
         resExp.asUInt(fmt.eBits - 1, 0),
         step3.resMan
+      )
+
+      // Exception flags are not implemented.
+      io.flags := FloatFlags.zero
+    }
+  }
+```
+
+## 第二版：支持负数，实现五种 rounding mode
+
+第二版在第一版的基础上，支持负数，其实也很简单，就增加一个符号的异或。那么，怎么实现五种 rounding mode 呢？
+
+回想一下，在浮点乘法和加法里，为了实现 rounding mode，维护了被舍去的 round bit 和 sticky bit，其中 round bit 是结果的 1/2 LSB，sticky bit 是更低位的 orR。
+
+其中 round bit 比较好办，再多算一轮，就可以算出来商里的 round bit。sticky bit 怎么办，因为按照定义，它是更低位的 orR，但它的位数是无限的，怎么 orR 呢？
+
+这里就要回归 sticky bit 的原始目的：它是用来判断，被舍去的部分是否等于零，是否恰好是 1/2。而在除法里，想要判断被舍去的部分是否等于零，那就直接看余数是否等于零就好了。如果余数不等于零，随着多次的乘以二，一定会在某一位上得到商为一，那么 orR 就会是 1；反过来，如果 orR 是零，只有一种可能，就是余数总是零，无论怎么乘以二都不变。
+
+首先来看符号的处理，很简单：
+
+```scala
+      // Result sign.
+      val resSign = signA ^ signB
+```
+
+接着，在恢复余数除法部分，只需要再多算一轮，一共 mBits+3 轮，就可以把 round bit 和 sticky bit 算出来：
+
+```scala
+  val step2 = prefix("step2") {
+    new {
+      // Restoring division of the (mBits + 1)-bit significands A and B.
+      // Generate mBits + 3 quotient bits: q0 is the integer bit,
+      // q1..q(mBits + 1) are the fractional bits, and q(mBits + 2) is
+      // the extra round bit needed when q0 == 0. After each iteration,
+      // manAIter holds the remainder r with 0 <= r < B, which fits in
+      // mBits + 1 bits.
+      val manAIter = Wire(Vec(fmt.mBits + 4, UInt((fmt.mBits + 1).W)))
+      val resIter = Wire(Vec(fmt.mBits + 3, Bool()))
+      // First quotient bit: q0 = (A >= B), with remainder A - q0 * B.
+      manAIter(0) := step1.manAActual
+      when(manAIter(0) >= step1.manBActual) {
+        resIter(0) := true.B
+        manAIter(1) := manAIter(0) - step1.manBActual
+      }.otherwise {
+        resIter(0) := false.B
+        manAIter(1) := manAIter(0)
+      }
+      for (i <- 1 until (fmt.mBits + 3)) {
+        // Compare 2 * r with B. The shift is performed only in the
+        // comparison and subtraction expressions, so the stored
+        // remainder stays in [0, B) and needs no extra bit.
+        when((manAIter(i) << 1) >= step1.manBActual) {
+          resIter(i) := true.B
+          manAIter(i + 1) := (manAIter(i) << 1) - step1.manBActual
+        }.otherwise {
+          resIter(i) := false.B
+          manAIter(i + 1) := manAIter(i) << 1
+        }
+      }
+
+      // Concatenate all quotient bits q0..q(mBits + 2), with q0 as the MSB.
+      val resMan = Cat(resIter)
+    }
+  }
+```
+
+第三步相应改了一下取哪些 bit，这里就不列出来了。第四步，就是复用已有的 rounding logic，计算是否加一：
+
+```scala
+  val step5 = prefix("step5") {
+    new {
+      // Decide whether to increment the truncated mantissa. The increment can
+      // carry into the exponent.
+      val increment = Common.roundingLogic(
+        io.roundingMode,
+        step1.resSign,
+        step4.roundBit,
+        step4.stickyBit,
+        step3.resMan(0)
+      )
+    }
+  }
+```
+
+最后，就和之前浮点乘法、浮点加法那样，位数加一，处理溢出的情况：
+
+```scala
+  val step6 = prefix("step6") {
+    new {
+      // Add the rounding increment; it may carry out of the mantissa
+      // (e.g. 11...11 + 1 = 10...00). Use +& for the extra carry bit.
+      // resManAfterPlus: mBits + 1 bits; carryAfterPlus is bit mBits.
+      val resManAfterPlus =
+        Mux(
+          step5.increment,
+          step3.resMan +& 1.U,
+          step3.resMan
+        )
+      val carryAfterPlus = resManAfterPlus(fmt.mBits)
+
+      // On carry, increment the exponent and clear the mantissa.
+      val expDivAdjAfterPlus =
+        Mux(
+          carryAfterPlus,
+          step3.expAdj + 1.S,
+          step3.expAdj
+        )
+      val resManFinal =
+        Mux(carryAfterPlus, 0.U, resManAfterPlus(fmt.mBits - 1, 0))
+
+      // Add the bias and pack the result. Within the supported domain,
+      // the biased exponent lies in [1, 2 * bias] (fp32: [1, 254]).
+      val resExp = expDivAdjAfterPlus + fmt.bias.S
+
+      io.res := fmt.compose(
+        step1.resSign,
+        // Keep the low eBits bits of the exponent; an out-of-range
+        // exponent wraps and is outside the supported domain.
+        resExp.asUInt(fmt.eBits - 1, 0),
+        resManFinal
       )
 
       // Exception flags are not implemented.
