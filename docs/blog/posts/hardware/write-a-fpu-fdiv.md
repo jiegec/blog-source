@@ -300,6 +300,137 @@ categories:
   }
 ```
 
+## 第三版：支持 subnormal 输入和输出
+
+第三版在第二版的基础上，增加 subnormal 输入的输出支持。对于 subnormal 输入，就先通过左移进行 normalize：
+
+```scala
+  val step1 = prefix("step1") {
+    new {
+      // Extract the sign, biased exponent, and fraction fields.
+      val (signA, expA, manA) = fmt.decompose(io.a)
+      val (signB, expB, manB) = fmt.decompose(io.b)
+
+      // Classify the operands. Only the subnormal flags are used for now.
+      val (isZeroA, isSubnormalA, isInfA, isNaNA, isQNaNA, isSNaNA) =
+        fmt.classify(expA, manA)
+      val (isZeroB, isSubnormalB, isInfB, isNaNB, isQNaNB, isSNaNB) =
+        fmt.classify(expB, manB)
+
+      // Convert the exponent field to an unbiased exponent. Subnormals use
+      // eMin = 1 - bias.
+      // expAUnbiased/expBUnbiased: SInt(eBits); normal inputs use
+      // [eMin, eMax].
+      val expAUnbiased =
+        Mux(
+          isSubnormalA,
+          1.S(fmt.eBits.W) - fmt.bias.S,
+          expA.asSInt - fmt.bias.S
+        )
+      val expBUnbiased =
+        Mux(
+          isSubnormalB,
+          1.S(fmt.eBits.W) - fmt.bias.S,
+          expB.asSInt - fmt.bias.S
+        )
+
+      // Normalize a subnormal mantissa: shift it left until its highest set
+      // bit reaches bit mBits. manLeftShift has log2Ceil(mBits + 1) bits;
+      // the logic assigns 0..mBits (fp32: 5 bits, values 0..23).
+      def normalizeSubnormal(man: UInt, exp: SInt): (UInt, SInt) = {
+        val manLeftShift = WireInit(0.U(log2Ceil(fmt.mBits + 1).W))
+        for (i <- 0 until fmt.mBits) {
+          when(man(i) === 1.U) {
+            // Later assignments win, so the highest set bit determines the
+            // shift. Bit i moves to bit mBits after shifting by mBits - i.
+            manLeftShift := (fmt.mBits - i).U
+          }
+        }
+
+        // Normalize the mantissa and adjust the exponent.
+        // resMan: mBits + 1; resExp: SInt(eBits + 1), range
+        // [eMin - mBits, eMin].
+        val resMan = (man << manLeftShift)(fmt.mBits, 0)
+        // The smallest fp32 subnormal is 1 - bias - mBits = -149, which fits
+        // eBits + 1 signed bits. Zero-extend to eBits + 1 bits first, so the
+        // subtraction itself cannot overflow.
+        val resExp = exp - manLeftShift.pad(fmt.eBits + 1).asSInt
+        (resMan, resExp)
+      }
+
+      val (manANormal, expANormal) = normalizeSubnormal(manA, expAUnbiased)
+      val (manBNormal, expBNormal) = normalizeSubnormal(manB, expBUnbiased)
+
+      // Use the normalized subnormal mantissa, or restore the implicit leading
+      // one for normal inputs. manAActual/manBActual are mBits + 1 bits.
+      // expAActual/expBActual are SInt(eBits + 1); normal inputs are in
+      // [eMin, eMax], subnormals in [eMin - mBits, eMin].
+      val manAActual =
+        Mux(isSubnormalA, manANormal, manA + (1 << fmt.mBits).U)
+      val expAActual = Mux(isSubnormalA, expANormal, expAUnbiased)
+      val manBActual =
+        Mux(isSubnormalB, manBNormal, manB + (1 << fmt.mBits).U)
+      val expBActual = Mux(isSubnormalB, expBNormal, expBUnbiased)
+
+      // Result sign.
+      val resSign = signA ^ signB
+    }
+  }
+```
+
+对于 subnormal 输出，判断它的 exp 范围，计算出所需的右移位数，然后更新 round bit 和 sticky bit：
+
+```scala
+      // If the exact quotient is below the normal range, shift the mantissa
+      // right to align it to the subnormal quantum and derive new
+      // round/sticky bits.
+      //
+      // rightShift = eMin - expAdj. Since expAdj can be as low as
+      // eMin - mBits - eMax - 1, all mantissa bits may be shifted out.
+      // resManAfterShift: mBits; expDivAdjAfterShift: SInt(eBits + 2).
+      val resManAfterShift = Wire(UInt(fmt.mBits.W))
+      val expDivAdjAfterShift = Wire(SInt((fmt.eBits + 2).W))
+      val roundBitAfterShift = Wire(Bool())
+      val stickyBitAfterShift = Wire(Bool())
+
+      // True when the exact quotient is below 2^eMin. Rounding may still
+      // produce the smallest normal.
+      val outputSubnormal = step3.expAdj < (1 - fmt.bias).S
+      when(outputSubnormal) {
+        // rightShift: SInt(eBits + 2), range [1, bias + mBits + 1]
+        // (fp32: [1, 151]).
+        val rightShift = (1 - fmt.bias).S - step3.expAdj
+        // Include the implicit leading one; it can become round or sticky.
+        // resManWithLeadingOne: mBits + 1 bits.
+        val resManWithLeadingOne = step3.resMan + (1 << fmt.mBits).U
+        resManAfterShift := resManWithLeadingOne >> rightShift.asUInt
+
+        // round = mantissa bit (rightShift - 1).
+        roundBitAfterShift := false.B
+        for (i <- 0 until (fmt.mBits + 1)) {
+          when(rightShift === (i + 1).S) {
+            roundBitAfterShift := resManWithLeadingOne(i)
+          }
+        }
+
+        // sticky = old round/sticky | all mantissa bits below round
+        // (index < rightShift - 1).
+        stickyBitAfterShift := stickyBit | roundBit | (Seq
+          .tabulate(fmt.mBits + 1) { i =>
+            Mux(rightShift > (i + 1).S, resManWithLeadingOne(i), false.B)
+          })
+          .reduce(_ || _)
+
+        // A subnormal result uses biased exponent field 0.
+        expDivAdjAfterShift := (0 - fmt.bias).S
+      }.otherwise {
+        resManAfterShift := step3.resMan
+        roundBitAfterShift := roundBit
+        stickyBitAfterShift := stickyBit
+        expDivAdjAfterShift := step3.expAdj
+      }
+```
+
 ## 参考
 
 最后给出一些文档，供实现时参考：
