@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draw Robertson diagrams for restoring and non-restoring division.
+"""Draw Robertson diagrams for restoring, non-restoring, and SRT division.
 
 The horizontal axis is 2 * s_j and the vertical axis is s_{j+1}.
 """
@@ -15,6 +15,7 @@ OUT_DIR = Path(__file__).resolve().parent
 
 BLUE = "#1f77b4"
 ORANGE = "#d95f02"
+GREEN = "#2ca02c"
 B = 1.0
 
 
@@ -91,6 +92,66 @@ def draw_non_restoring():
     plt.close(fig)
 
 
+def draw_srt():
+    # A representative normalized divisor: 2^mBits <= B < 2^(mBits + 1).
+    # Use 2^mBits as the unit, so B is between 1 and 2.
+    b = 1.5
+    threshold = 1.0
+    fig, ax = plt.subplots(figsize=(8.0, 4.3), dpi=180)
+    setup_axes(ax)
+
+    # In these ranges both adjacent quotient digits are valid.
+    ax.axvspan(-b, 0, color="0.82", alpha=0.6, zorder=0, label="overlap")
+    ax.axvspan(0, b, color="0.82", alpha=0.6, zorder=0)
+
+    # Possible thresholds for a simple digit-selection rule.
+    ax.axvline(-threshold, color="0.35", linestyle=":", linewidth=1.2)
+    ax.axvline(threshold, color="0.35", linestyle=":", linewidth=1.2)
+
+    # q_j = -1: s_{j+1} = 2s_j + B, valid for -2B < 2s_j < 0
+    ax.plot([-2 * b, 0], [-b, b], color=BLUE, linewidth=2.5,
+            label=r"$q_j=-1$")
+    # q_j = 0: s_{j+1} = 2s_j, valid for -B < 2s_j < B
+    ax.plot([-b, b], [-b, b], color=GREEN, linewidth=2.5, label=r"$q_j=0$")
+    # q_j = +1: s_{j+1} = 2s_j - B, valid for 0 < 2s_j < 2B
+    ax.plot([0, 2 * b], [-b, b], color=ORANGE, linewidth=2.5,
+            label=r"$q_j=+1$")
+
+    # The valid ranges are open at both ends.
+    for x, y, color in [
+        (-2 * b, -b, BLUE),
+        (0, b, BLUE),
+        (-b, -b, GREEN),
+        (b, b, GREEN),
+        (0, -b, ORANGE),
+        (2 * b, b, ORANGE),
+    ]:
+        ax.plot([x], [y], marker="o", markersize=6, markerfacecolor="white",
+                markeredgecolor=color, markeredgewidth=1.5)
+
+    ax.set_xlim(-2.05 * b, 2.05 * b)
+    ax.set_ylim(-1.08 * b, 1.08 * b)
+    ax.set_xticks([-2 * b, -b, -threshold, 0, threshold, b, 2 * b])
+    ax.set_xticklabels([
+        "$-2B$",
+        "$-B$",
+        "$-2^{mBits}$",
+        "$0$",
+        "$2^{mBits}$",
+        "$B$",
+        "$2B$",
+    ])
+    ax.set_yticks([-b, 0, b])
+    ax.set_yticklabels(["$-B$", "$0$", "$B$"])
+    ax.set_title("Radix-2 SRT division", fontsize=12)
+    ax.legend(loc="upper left", framealpha=0.95)
+
+    fig.tight_layout()
+    fig.savefig(OUT_DIR / "write-a-fpu-fdiv-robertson-srt.png")
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     draw_restoring()
     draw_non_restoring()
+    draw_srt()
