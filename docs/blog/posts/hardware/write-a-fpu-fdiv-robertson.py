@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Draw Robertson diagrams for restoring and non-restoring division.
+
+The horizontal axis is 2 * s_j and the vertical axis is s_{j+1}.
+"""
+
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+
+OUT_DIR = Path(__file__).resolve().parent
+
+BLUE = "#1f77b4"
+ORANGE = "#d95f02"
+B = 1.0
+
+
+def setup_axes(ax):
+    ax.axhline(0, color="0.45", linewidth=0.9, zorder=0)
+    ax.axvline(0, color="0.45", linewidth=0.9, zorder=0)
+    ax.set_xlabel(r"$2s_j$")
+    ax.set_ylabel(r"$s_{j+1}$")
+    ax.grid(color="0.88", linewidth=0.7, linestyle="--", zorder=0)
+    ax.set_axisbelow(True)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+
+
+def draw_restoring():
+    fig, ax = plt.subplots(figsize=(8.0, 4.3), dpi=180)
+    setup_axes(ax)
+
+    # 2s_j < B: q_j = 0, s_{j+1} = 2s_j
+    ax.plot([0, B], [0, B], color=BLUE, linewidth=2.5, label=r"$q_j=0$")
+    ax.plot([0], [0], marker="o", markersize=6, color=BLUE)
+    # 2s_j >= B: q_j = 1, s_{j+1} = 2s_j - B
+    ax.plot([B, 2 * B], [0, B], color=ORANGE, linewidth=2.5, label=r"$q_j=1$")
+
+    # The function jumps at 2s_j = B.
+    ax.plot([B], [B], marker="o", markersize=6, markerfacecolor="white",
+            markeredgecolor=BLUE, markeredgewidth=1.5)
+    ax.plot([B], [0], marker="o", markersize=6, color=ORANGE)
+    ax.plot([2 * B], [B], marker="o", markersize=6, markerfacecolor="white",
+            markeredgecolor=ORANGE, markeredgewidth=1.5)
+
+    ax.set_xlim(-0.05 * B, 2.05 * B)
+    ax.set_ylim(-0.06 * B, 1.08 * B)
+    ax.set_xticks([0, B, 2 * B])
+    ax.set_xticklabels(["$0$", "$B$", "$2B$"])
+    ax.set_yticks([0, B])
+    ax.set_yticklabels(["$0$", "$B$"])
+    ax.set_title("Restoring division", fontsize=12)
+    ax.legend(loc="upper left", framealpha=0.95)
+
+    fig.tight_layout()
+    fig.savefig(OUT_DIR / "write-a-fpu-fdiv-robertson-restoring.png")
+    plt.close(fig)
+
+
+def draw_non_restoring():
+    fig, ax = plt.subplots(figsize=(8.0, 4.3), dpi=180)
+    setup_axes(ax)
+
+    # s_j < 0: q_j = -1, s_{j+1} = 2s_j + B
+    ax.plot([-2 * B, 0], [-B, B], color=BLUE, linewidth=2.5, label=r"$q_j=-1$")
+    # s_j >= 0: q_j = +1, s_{j+1} = 2s_j - B
+    ax.plot([0, 2 * B], [-B, B], color=ORANGE, linewidth=2.5, label=r"$q_j=+1$")
+
+    # The function jumps at s_j = 0.
+    ax.plot([0], [B], marker="o", markersize=6, markerfacecolor="white",
+            markeredgecolor=BLUE, markeredgewidth=1.5)
+    ax.plot([0], [-B], marker="o", markersize=6, color=ORANGE)
+    ax.plot([2 * B], [B], marker="o", markersize=6, markerfacecolor="white",
+            markeredgecolor=ORANGE, markeredgewidth=1.5)
+    ax.plot([-2 * B], [-B], marker="o", markersize=6, color=BLUE)
+
+    ax.set_xlim(-2.05 * B, 2.05 * B)
+    ax.set_ylim(-1.08 * B, 1.08 * B)
+    ax.set_xticks([-2 * B, -B, 0, B, 2 * B])
+    ax.set_xticklabels(["$-2B$", "$-B$", "$0$", "$B$", "$2B$"])
+    ax.set_yticks([-B, 0, B])
+    ax.set_yticklabels(["$-B$", "$0$", "$B$"])
+    ax.set_title("Non-restoring division", fontsize=12)
+    ax.legend(loc="upper left", framealpha=0.95)
+
+    fig.tight_layout()
+    fig.savefig(OUT_DIR / "write-a-fpu-fdiv-robertson-non-restoring.png")
+    plt.close(fig)
+
+
+if __name__ == "__main__":
+    draw_restoring()
+    draw_non_restoring()

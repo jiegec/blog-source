@@ -665,32 +665,47 @@ categories:
 
 那么商位就是 (1)(1)(1)(-1)。把 -1 编码成 0 后，商位串是 0b1110；按前面的公式，实际商是 0b1110 - ~0b1110 = 0b1110 - 0b0001 = 0b1101。把最高位当作整数位来读，就是 1.101，所以 1.111 / 1.001 = 1.101 + 余数。最后得到的余数是正的，商不需要再减一。
 
-有一种 Robertson 图可以用来展示这两种除法的区别：它的横轴是余数乘以二，纵轴是下一轮的余数，在图里展示的分段函数，实际上就对应了上面两种除法，什么时候上什么商、下一轮余数怎么计算。
+有一种 Robertson 图可以用来展示这两种除法的区别：横轴是余数乘以二，纵轴是下一轮的余数；图中的分段函数就对应了上面两种除法，什么时候取什么商、下一轮余数怎么算。
 
-首先是恢复余数除法，设余数是 $s_j$，下一轮余数是 $s_{j+1}$，那么它的函数就是：
+先看恢复余数除法。设本轮余数是 $s_j$，下一轮余数是 $s_{j+1}$，则
 
-$$s_{j+1} = TODO$$
+$$
+s_{j+1} =
+\begin{cases}
+2s_j, & 2s_j < B, \\
+2s_j - B, & 2s_j \ge B.
+\end{cases}
+$$
+
+对应的 Robertson 图如下（实心圆圈表示可以取到的端点，空心圆圈表示取不到的端点）：
+
+![恢复余数除法的 Robertson 图](./write-a-fpu-fdiv-robertson-restoring.png)
+
+接着是不恢复余数除法：
+
+$$
+s_{j+1} =
+\begin{cases}
+2s_j + B, & s_j < 0, \\
+2s_j - B, & s_j \ge 0.
+\end{cases}
+$$
 
 对应的 Robertson 图是：
 
-TODO
+![不恢复余数除法的 Robertson 图](./write-a-fpu-fdiv-robertson-non-restoring.png)
 
-接着是不回复余数除法，图的函数是：
+第一轮求出商的最高位之后，恢复余数除法的余数满足 $0 \le s_j < B$，不恢复余数除法则满足 $-B \le s_j < B$；图里实心、空心圆圈的区分就是据此画的。
 
-$$s_{j+1} = TODO$$
-
-对应的 Robertson 图是：
-
-TODO
-
-这样就很直观地看出来两种算法的区别。
+这样就能直观地看出两种算法的区别。
 
 接下来看代码，首先是不恢复余数除法部分：
 
 ```scala
       // Non-restoring division of the (mBits + 1)-bit significands A and B.
-      // The signed partial remainder is kept in two's-complement form and
-      // always lies in (-B, B), so mBits + 2 bits suffice.
+      // The signed partial remainder is kept in two's-complement form.
+      // After the first quotient bit it lies in [-B, B), so mBits + 2 bits
+      // suffice.
       // q0 = (A >= B) is the integer bit.  Each remaining fractional
       // quotient digit is +1 or -1: a nonnegative remainder selects +1
       // (encoded as 1) and a negative remainder selects -1 (encoded as 0),
