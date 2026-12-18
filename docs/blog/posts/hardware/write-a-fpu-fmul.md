@@ -1004,7 +1004,7 @@ round toward positive: +1
 inexact: round == 1
 ```
 
-上述 R 代表的是 round bit。
+R 代表 round bit。
 
 如果是 after rounding，同样以 round toward positive 为例，这个数会 round 到 `1.0 x 2^eMin`，exp 等于 eMin，不会设置 underflow，和 before rounding 的结论就不同了。
 
@@ -1026,7 +1026,7 @@ round to nearest, ties to even: +0
 round to nearest, ties to even: +1
 ```
 
-就是这个 1 bit 之差，导致了在 after rounding 模式下，为了计算 underflow，需要按 normal 精度重新做一次 rounding，而不能直接借用最终的结果，好在可以直接用第三步算出来的 round 和 sticky bit。
+就是这个 1 bit 之差，导致了在 after rounding 模式下，为了计算 underflow，需要按 normal 精度重新做一次 rounding，而不能直接借用最终的结果；好在可以直接复用第三步算出来的 round 和 sticky bit。
 
 下面给出相关代码：
 
