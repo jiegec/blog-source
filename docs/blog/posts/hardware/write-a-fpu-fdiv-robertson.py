@@ -108,22 +108,26 @@ def draw_srt():
     ax.axvline(-threshold, color="0.35", linestyle=":", linewidth=1.2)
     ax.axvline(threshold, color="0.35", linestyle=":", linewidth=1.2)
 
-    # q_j = -1: s_{j+1} = 2s_j + B, valid for -2B < 2s_j < 0
+    # q_j = -1: s_{j+1} = 2s_j + B, valid for -2B <= 2s_j < 0
     ax.plot([-2 * b, 0], [-b, b], color=BLUE, linewidth=2.5,
             label=r"$q_j=-1$")
-    # q_j = 0: s_{j+1} = 2s_j, valid for -B < 2s_j < B
+    # q_j = 0: s_{j+1} = 2s_j, valid for -B <= 2s_j < B
     ax.plot([-b, b], [-b, b], color=GREEN, linewidth=2.5, label=r"$q_j=0$")
-    # q_j = +1: s_{j+1} = 2s_j - B, valid for 0 < 2s_j < 2B
+    # q_j = +1: s_{j+1} = 2s_j - B, valid for 0 <= 2s_j < 2B
     ax.plot([0, 2 * b], [-b, b], color=ORANGE, linewidth=2.5,
             label=r"$q_j=+1$")
 
-    # The valid ranges are open at both ends.
+    # The valid ranges are left-closed and right-open.
     for x, y, color in [
         (-2 * b, -b, BLUE),
-        (0, b, BLUE),
         (-b, -b, GREEN),
-        (b, b, GREEN),
         (0, -b, ORANGE),
+    ]:
+        ax.plot([x], [y], marker="o", markersize=6, color=color)
+
+    for x, y, color in [
+        (0, b, BLUE),
+        (b, b, GREEN),
         (2 * b, b, ORANGE),
     ]:
         ax.plot([x], [y], marker="o", markersize=6, markerfacecolor="white",
