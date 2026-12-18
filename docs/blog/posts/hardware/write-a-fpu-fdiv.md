@@ -734,6 +734,83 @@ categories:
       )
 ```
 
+## 第七版：一边迭代一边计算出商
+
+在第六版里，用 0 代表 -1，最后做一次取反求差来算出实际的商。但实际上，这个商也可以在迭代的过程中同时给它算出来。
+
+思路是这样的：同时维护两个数，一个是当前的商 Q，一个是商减去一 QM=Q-1。初始情况下，Q=0，那么 QM=-1，然后开始迭代：
+
+1. 如果本轮的商是 1，那就让 Q 乘以二再加一，其实就是本轮的 1 从右边移位了进去；为了保持 QM=Q-1，QM 就等于 Q 乘以二
+2. 如果本轮的商是 -1，那就是 Q 等于 QM 乘以二再加一：QM * 2 + 1 = (Q - 1) * 2 + 1 = Q * 2 - 1，这样就相当于把 -1 从右边移位了进去；为了保持 QM=Q-1，QM 等于 QM 乘以二
+
+这样多轮下来，就得到了最终的 Q 和 QM；再根据最终余数的符号，如果是负数，那就选 QM；如果是非负数，那就选 Q。这样就把加法从关键路径上拿掉了：
+
+```scala
+  val step2 = prefix("step2") {
+    new {
+      // Non-restoring division of the (mBits + 1)-bit significands A and B.
+      // The signed partial remainder is kept in two's-complement form and
+      // always lies in (-B, B), so mBits + 2 bits suffice.
+      // q0 = (A >= B) is the integer bit.  Each remaining fractional
+      // quotient digit is +1 or -1: a nonnegative remainder selects +1
+      // and a negative remainder selects -1, followed by 2 * r - B or
+      // 2 * r + B respectively.
+      val manAIter = Wire(Vec(fmt.mBits + 4, UInt((fmt.mBits + 2).W)))
+      // On-the-fly quotient conversion maintains Q and QM = Q - 1.
+      val qIter = Wire(Vec(fmt.mBits + 3, UInt((fmt.mBits + 2).W)))
+      val qmIter = Wire(Vec(fmt.mBits + 3, UInt((fmt.mBits + 2).W)))
+      // First quotient bit: q0 = (A >= B), with remainder A - q0 * B.
+      manAIter(0) := step1.manAActual
+      val q0 = manAIter(0) >= step1.manBActual
+      when(q0) {
+        manAIter(1) := manAIter(0) - step1.manBActual
+      }.otherwise {
+        manAIter(1) := manAIter(0)
+      }
+      qIter(0) := 0.U
+      qmIter(0) := ~0.U((fmt.mBits + 2).W)
+      for (i <- 1 until (fmt.mBits + 3)) {
+        // The two's-complement sign bit selects the digit: nonnegative
+        // subtracts B (+1), negative adds B (-1).  A zero remainder selects
+        // +1; the final selection between Q and QM applies the borrow
+        // correction.
+        // For digit +1, {Q, 1} and {Q, 0} are the new Q and QM.  For digit
+        // -1, they are {QM, 1} and {QM, 0}.
+        when(!manAIter(i)(fmt.mBits + 1)) {
+          manAIter(i + 1) := (manAIter(i) << 1) - step1.manBActual
+          qIter(i) := Cat(qIter(i - 1)(fmt.mBits, 0), 1.U(1.W))
+          qmIter(i) := Cat(qIter(i - 1)(fmt.mBits, 0), 0.U(1.W))
+        }.otherwise {
+          manAIter(i + 1) := (manAIter(i) << 1) + step1.manBActual
+          qIter(i) := Cat(qmIter(i - 1)(fmt.mBits, 0), 1.U(1.W))
+          qmIter(i) := Cat(qmIter(i - 1)(fmt.mBits, 0), 0.U(1.W))
+        }
+      }
+
+      val rFinal = manAIter(fmt.mBits + 3)
+      val rNegative = rFinal(fmt.mBits + 1)
+      // Select Q when the final remainder is nonnegative, otherwise QM.
+      // floor(A / B * 2^(mBits + 2)) =
+      //   q0 * 2^(mBits + 2) + qSigned - (rFinal < 0).
+      val qFrac = Wire(UInt((fmt.mBits + 2).W))
+      when(rNegative) {
+        qFrac := qmIter(fmt.mBits + 2)
+      }.otherwise {
+        qFrac := qIter(fmt.mBits + 2)
+      }
+      // The corrected remainder is zero iff rFinal is 0 (nonnegative) or
+      // -B (negative with a borrow).  Only its nonzero status is needed
+      // for the sticky bit.
+      val negB = 0.U((fmt.mBits + 2).W) - step1.manBActual
+      val remainderNonZero = rFinal =/= 0.U && rFinal =/= negB
+
+      // Concatenate q0 with the converted fractional quotient bits, with q0
+      // as the MSB.
+      val resMan = Cat(q0, qFrac)
+    }
+  }
+```
+
 ## 从纯组合逻辑到多周期
 
 但是，如果你去观察商用 CPU 的浮点除法指令，你会发现它们通常是用多周期而非流水线实现的，这是有原因的。
