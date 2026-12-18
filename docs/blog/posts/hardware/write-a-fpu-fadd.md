@@ -30,7 +30,7 @@ categories:
  cc.ccccccc x 2^expA
 ```
 
-相加后可能会进位，也可能不进。是否进位决定了尾数要不要右移一位，同时指数也要跟着调整。如果 expA 和 expB 不相等，不妨设 expA > expB，那么 A 必然是 normal（如果 A 是 subnormal，它的指数已经是最小的 eMin，不会比 B 还大），此时就要把 B 的尾数右移，让二者的指数一致：
+相加后可能会进位（`1c.ccccccc`），也可能不进（`1.ccccccc`）。是否进位决定了尾数要不要右移一位，同时指数也要跟着调整。如果 expA 和 expB 不相等，不妨设 expA > expB，那么 A 必然是 normal（如果 A 是 subnormal，它的指数已经是最小的 eMin，不会比 B 还大），此时就要把 B 的尾数右移，让二者的指数一致：
 
 ```
   1.aaaaaaa x 2^expA
@@ -151,6 +151,8 @@ Case 2:
 -------------------------------
  z.zzzzzzz  x 2^(expX+1)
 ```
+
+代码：
 
 ```scala
   val step3 = prefix("step3") {
@@ -447,6 +449,8 @@ Case 3:
 - Case 3，最高位的 1 往右移了一位，那么 G 要成为结果尾数的最低位，r 等于 R，s 等于 S
 
 所以 guard bit 的用途，是让 case 3 在最高位的 1 往右移一位时，还能给结果尾数补回一位；此时最终的 round 和 sticky 分别由 R 和 S 给出。实际做 rounding 时，除了尾数自身的 LSB，额外需要的信息就只有这两位。
+
+注意 GRS（guard/round/sticky）和 RS（round/sticky）的对应关系：在最终的 rounding 里，只需要 round 和 sticky 两个位的信息就可以判断出是否要给尾数加一；但是，在浮点加法的场景里，为了考虑到最高位的 1 可能会右移一位的可能性，先计算出 GRS 这样的三位，保证在最终 rounding 里，各种情况都能给出正确的 RS 位。
 
 对应代码如下：
 
