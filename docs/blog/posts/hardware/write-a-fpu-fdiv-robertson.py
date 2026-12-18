@@ -92,7 +92,8 @@ def draw_non_restoring():
     plt.close(fig)
 
 
-def draw_srt():
+def draw_srt(show_threshold=True,
+             filename="write-a-fpu-fdiv-robertson-srt.png"):
     # A representative normalized divisor: 2^mBits <= B < 2^(mBits + 1).
     # Use 2^mBits as the unit, so B is between 1 and 2.
     b = 1.5
@@ -104,9 +105,10 @@ def draw_srt():
     ax.axvspan(-b, 0, color="0.82", alpha=0.6, zorder=0, label="overlap")
     ax.axvspan(0, b, color="0.82", alpha=0.6, zorder=0)
 
-    # Possible thresholds for a simple digit-selection rule.
-    ax.axvline(-threshold, color="0.35", linestyle=":", linewidth=1.2)
-    ax.axvline(threshold, color="0.35", linestyle=":", linewidth=1.2)
+    if show_threshold:
+        # Possible thresholds for a simple digit-selection rule.
+        ax.axvline(-threshold, color="0.35", linestyle=":", linewidth=1.2)
+        ax.axvline(threshold, color="0.35", linestyle=":", linewidth=1.2)
 
     # q_j = -1: s_{j+1} = 2s_j + B, valid for -2B <= 2s_j < 0
     ax.plot([-2 * b, 0], [-b, b], color=BLUE, linewidth=2.5,
@@ -135,23 +137,27 @@ def draw_srt():
 
     ax.set_xlim(-2.05 * b, 2.05 * b)
     ax.set_ylim(-1.08 * b, 1.08 * b)
-    ax.set_xticks([-2 * b, -b, -threshold, 0, threshold, b, 2 * b])
-    ax.set_xticklabels([
-        "$-2B$",
-        "$-B$",
-        "$-2^{mBits}$",
-        "$0$",
-        "$2^{mBits}$",
-        "$B$",
-        "$2B$",
-    ])
+    if show_threshold:
+        ax.set_xticks([-2 * b, -b, -threshold, 0, threshold, b, 2 * b])
+        ax.set_xticklabels([
+            "$-2B$",
+            "$-B$",
+            "$-2^{mBits}$",
+            "$0$",
+            "$2^{mBits}$",
+            "$B$",
+            "$2B$",
+        ])
+    else:
+        ax.set_xticks([-2 * b, -b, 0, b, 2 * b])
+        ax.set_xticklabels(["$-2B$", "$-B$", "$0$", "$B$", "$2B$"])
     ax.set_yticks([-b, 0, b])
     ax.set_yticklabels(["$-B$", "$0$", "$B$"])
     ax.set_title("Radix-2 SRT division", fontsize=12)
     ax.legend(loc="upper left", framealpha=0.95)
 
     fig.tight_layout()
-    fig.savefig(OUT_DIR / "write-a-fpu-fdiv-robertson-srt.png")
+    fig.savefig(OUT_DIR / filename)
     plt.close(fig)
 
 
@@ -159,3 +165,4 @@ if __name__ == "__main__":
     draw_restoring()
     draw_non_restoring()
     draw_srt()
+    draw_srt(False, "write-a-fpu-fdiv-robertson-srt-overlap.png")
