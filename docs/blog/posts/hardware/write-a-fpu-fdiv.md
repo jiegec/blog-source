@@ -645,6 +645,95 @@ categories:
 
 到这里，就写出了一个符合 IEEE 754 标准的浮点除法单元。
 
+## 第六版：不恢复余数除法
+
+上面采用的是恢复余数除法，为了先判断余数乘以二和被除数的大小关系，其实就是先做了减法，看差的符号位，再决定上 0 还是上 1。另一种除法的实现方法是，用不恢复余数除法：根据余数是负数还是非负数来决定怎么迭代：
+
+1. 如果余数是负数，那就商上 -1，下一轮的余数是余数 * 2 + B
+2. 如果余数是非负数，那就商上 1，下一轮的余数是余数 * 2 - B
+
+看起来商上 -1 很奇怪，但其实只要满足下一轮的余数等于本轮余数 * 2 减去 B 乘以商即可。前面的恢复余数除法里，两种情况也都是符合这个等式的。
+
+这样做的好处是，判断的条件被简化了，缺点是，后续的处理变复杂了。为了恢复出实际的商，还得把 -1 的部分处理一下。一种做法是，记录商的哪些位是 1，哪些位是 -1，得到两个商，再做减法；也可以直接用 0 来表示 -1 的位，那么对商按位取反，就把 1 的部分变成了零，把 -1 的变成了 1，要计算实际的商，那就是商减去按位取反的商。当然，如果最后一轮的余数可能是负数，最后的商还得减去一。这里实现一下后者。
+
+此外，因为余数可能是负数，到最后一步的时候，得到的可能还是负的余数，如果是整数取余，还得给它恢复回来；在浮点除法里，只需要知道它是不是全零，用于计算 sticky bit，不需要计算实际的余数，反而会更简单一些。
+
+接下来看代码，首先是不恢复余数除法部分：
+
+```scala
+      // Non-restoring division of the (mBits + 1)-bit significands A and B.
+      // The signed partial remainder is kept in two's-complement form and
+      // always lies in (-B, B), so mBits + 2 bits suffice.
+      // q0 = (A >= B) is the integer bit.  Each remaining fractional
+      // quotient digit is +1 or -1: a nonnegative remainder selects +1
+      // (encoded as 1) and a negative remainder selects -1 (encoded as 0),
+      // followed by 2 * r - B or 2 * r + B respectively.
+      val manAIter = Wire(Vec(fmt.mBits + 4, UInt((fmt.mBits + 2).W)))
+      val resIter = Wire(Vec(fmt.mBits + 3, Bool()))
+      // First quotient bit: q0 = (A >= B), with remainder A - q0 * B.
+      manAIter(0) := step1.manAActual
+      when(manAIter(0) >= step1.manBActual) {
+        resIter(0) := true.B
+        manAIter(1) := manAIter(0) - step1.manBActual
+      }.otherwise {
+        resIter(0) := false.B
+        manAIter(1) := manAIter(0)
+      }
+      for (i <- 1 until (fmt.mBits + 3)) {
+        // The two's-complement sign bit selects the digit: nonnegative
+        // subtracts B (+1), negative adds B (-1).  A zero remainder selects
+        // +1; the final borrow correction restores it.  resIter(1..mBits + 2)
+        // stores the encoded fractional digits.
+        when(!manAIter(i)(fmt.mBits + 1)) {
+          resIter(i) := true.B
+          manAIter(i + 1) := (manAIter(i) << 1) - step1.manBActual
+        }.otherwise {
+          resIter(i) := false.B
+          manAIter(i + 1) := (manAIter(i) << 1) + step1.manBActual
+        }
+      }
+```
+
+和第五版代码类似，就是换了判断条件，以及余数的更新公式。计算完以后，就需要恢复出实际的商：
+
+```scala
+      val rFinal = manAIter(fmt.mBits + 3)
+      val rNegative = rFinal(fmt.mBits + 1)
+      // The signed-digit value sum d(i) * 2^(mBits + 1 - i) is x - (~x),
+      // where x = resIter(1..mBits + 2).  Its MSB is always 1 because the
+      // first fractional remainder is nonnegative, so the N-bit unsigned
+      // difference x - (~x) already gives the nonnegative value.
+      val digitX = Cat(resIter)(fmt.mBits + 1, 0)
+      val qSigned = digitX - (~digitX)
+      // Subtract the final borrow to obtain the ordinary binary prefix:
+      // floor(A / B * 2^(mBits + 2)) =
+      //   q0 * 2^(mBits + 2) + qSigned - (rFinal < 0).
+      val qFrac = qSigned - rNegative.asUInt
+      // The corrected remainder is zero iff rFinal is 0 (nonnegative) or
+      // -B (negative with a borrow).  Only its nonzero status is needed
+      // for the sticky bit.
+      val negB = 0.U((fmt.mBits + 2).W) - step1.manBActual
+      val remainderNonZero = rFinal =/= 0.U && rFinal =/= negB
+
+      // Concatenate q0 with the converted fractional quotient bits, with q0
+      // as the MSB.
+      val resMan = Cat(resIter(0), qFrac)
+```
+
+后面也相应地更新一下 round/sticky bit 的计算：
+
+```scala
+      // When q0 == 1 the round bit is q(mBits + 1), so both q(mBits + 2)
+      // (resMan(0)) and the final remainder contribute to sticky.  When
+      // q0 == 0 the round bit is q(mBits + 2), so only the final remainder
+      // contributes.
+      val stickyBit = Mux(
+        step3.msb,
+        step2.resMan(0) || step2.remainderNonZero,
+        step2.remainderNonZero
+      )
+```
+
 ## 从纯组合逻辑到多周期
 
 但是，如果你去观察商用 CPU 的浮点除法指令，你会发现它们通常是用多周期而非流水线实现的，这是有原因的。
