@@ -1690,6 +1690,8 @@ close path 里只有减法，不可能出现 overflow，所以 overflow 只可�
 
 这样，就可以进一步优化 rounding 的时序。
 
+其实，这个优化也可以用于浮点乘法，但是因为 tininess after rounding 的缘故，实现起来可能比较复杂，我就没有在浮点乘法里做；浮点加法就没有这个问题，所以实现起来很简单。
+
 ## 性能评估
 
 在 [ASAP7](https://github.com/The-OpenROAD-Project/asap7) TT、2GHz 目标下，评估了各版本在不同浮点格式下的面积和延迟（纯组合逻辑，不考虑 pipeline）：
