@@ -1004,6 +1004,8 @@ round toward positive: +1
 inexact: round == 1
 ```
 
+上述 R 代表的是 round bit。
+
 如果是 after rounding，同样以 round toward positive 为例，这个数会 round 到 `1.0 x 2^eMin`，exp 等于 eMin，不会设置 underflow，和 before rounding 的结论就不同了。
 
 接下来是第二个问题：after rounding 模式下，可以直接用计算结果的 exp 和 eMin 比较吗？也不行，下面是一个反例 `1.111111101 x 2^(eMin-1)`：
@@ -1024,7 +1026,7 @@ round to nearest, ties to even: +0
 round to nearest, ties to even: +1
 ```
 
-就是这个 1 bit 之差，导致了在 after rounding 模式下，为了计算 underflow，需要按 normal 精度重新做一次 rounding，而不能直接借用最终的结果。
+就是这个 1 bit 之差，导致了在 after rounding 模式下，为了计算 underflow，需要按 normal 精度重新做一次 rounding，而不能直接借用最终的结果，好在可以直接用第三步算出来的 round 和 sticky bit。
 
 下面给出相关代码：
 
@@ -1792,7 +1794,9 @@ Right shift by (eMin-mBits)-(expA+expB-2*mBits) = 1 - bias + mBits - expA - expB
 
 其余还有一些 tininess 相关的处理，这里就不把代码列出来了。
 
-以 fp32 为例，比第八版又快了 0.14 ns。
+以 fp32 为例，第九版比第八版又快了 0.14 ns。
+
+## 性能评估
 
 以下是各版本在不同浮点格式下的面积和延迟：
 
