@@ -92,13 +92,52 @@ def draw_non_restoring():
     plt.close(fig)
 
 
+def draw_srt_selection(ax, b, threshold):
+    """Draw the quotient-digit intervals for the estimate z_hat."""
+    xmin = -2.05 * b
+    xmax = 2.05 * b
+    ax.set_xlim(xmin, xmax)
+    ax.set_ylim(0, 1)
+
+    spans = [
+        (xmin, -threshold, BLUE, r"$\hat z<-2^{mBits}$", r"$q_j=-1$"),
+        (-threshold, 0, GREEN, r"$-2^{mBits}\leq\hat z<0$", r"$q_j=0$"),
+        (0, xmax, ORANGE, r"$\hat z\geq0$", r"$q_j=+1$"),
+    ]
+    for left, right, color, interval, label in spans:
+        ax.axvspan(left, right, color=color, alpha=0.14, linewidth=0)
+        mid = (left + right) / 2
+        ax.text(mid, 0.70, interval, ha="center", va="center", fontsize=8)
+        ax.text(mid, 0.27, label, ha="center", va="center", fontsize=10,
+                color=color, fontweight="bold")
+
+    ax.axvline(-threshold, color="0.35", linestyle=":", linewidth=1.2)
+    ax.axvline(0, color="0.35", linestyle=":", linewidth=1.2)
+    ax.set_xticks([-2 * b, -threshold, 0, 2 * b])
+    ax.set_xticklabels(["$-2B$", "$-2^{mBits}$", "$0$", "$2B$"])
+    ax.set_yticks([])
+    ax.set_xlabel(r"$\hat z$", labelpad=2)
+    ax.set_title(r"Quotient digit selection by $\hat z$", fontsize=10, loc="left", pad=4)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.spines["left"].set_visible(False)
+    ax.tick_params(axis="y", length=0)
+
+
 def draw_srt(show_threshold=True,
              filename="write-a-fpu-fdiv-robertson-srt.png"):
     # A representative normalized divisor: 2^mBits <= B < 2^(mBits + 1).
     # Use 2^mBits as the unit, so B is between 1 and 2.
     b = 1.5
     threshold = 1.0
-    fig, ax = plt.subplots(figsize=(8.0, 4.3), dpi=180)
+    if show_threshold:
+        fig = plt.figure(figsize=(8.0, 5.0), dpi=180, layout="constrained")
+        gs = fig.add_gridspec(2, 1, height_ratios=[4.3, 0.75], hspace=0.18)
+        ax = fig.add_subplot(gs[0])
+        selection_ax = fig.add_subplot(gs[1])
+    else:
+        fig, ax = plt.subplots(figsize=(8.0, 4.3), dpi=180)
+        selection_ax = None
     setup_axes(ax)
 
     # In these ranges both adjacent quotient digits are valid.
@@ -156,7 +195,11 @@ def draw_srt(show_threshold=True,
     ax.set_title("Radix-2 SRT division", fontsize=12)
     ax.legend(loc="upper left", framealpha=0.95)
 
-    fig.tight_layout()
+    if show_threshold:
+        draw_srt_selection(selection_ax, b, threshold)
+
+    if not show_threshold:
+        fig.tight_layout()
     fig.savefig(OUT_DIR / filename)
     plt.close(fig)
 
