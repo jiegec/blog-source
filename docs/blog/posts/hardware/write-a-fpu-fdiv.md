@@ -1112,12 +1112,12 @@ $$
 
 因此，它们完成一次除法的延迟（周期数）也不同：
 
-| Version               | FP32 Division                           | FP64 Division                           |
-|-----------------------|-----------------------------------------|-----------------------------------------|
-| hardfloat small 1-bit | 1(special)/25(manA>=manB)/26(manA<manB) | 1(special)/54(manA>=manB)/55(manA<manB) |
-| hardfloat small 2-bit | 1(special)/14(non-special)              | 1(special)/28(non-special)              |
-| hardfloat F64         | N/A                                     | 1(special)/18(non-special)              |
-| fudian                | 3-11                                    | 3-18                                    |
+| Version               | Radix    | FP32 Division                           | FP64 Division                           |
+|-----------------------|----------|-----------------------------------------|-----------------------------------------|
+| hardfloat small 1-bit | radix-2  | 1(special)/25(manA>=manB)/26(manA<manB) | 1(special)/54(manA>=manB)/55(manA<manB) |
+| hardfloat small 2-bit | radix-4  | 1(special)/14(non-special)              | 1(special)/28(non-special)              |
+| hardfloat F64         | N/A      | N/A                                     | 1(special)/18(non-special)              |
+| fudian                | radix-16 | 3-11                                    | 3-18                                    |
 
 这里的延迟定义为：若浮点除法单元在周期 i 握手并接收一个请求，则在周期 i+lat 时输出合法数据，包括商和 exception flags。fudian 的实现会提前一个周期给出 valid 信号；但为了统一口径，这里以数据 valid 的那个周期计算延迟。
 
@@ -1174,13 +1174,13 @@ class FDivMultiCycleIO(val fmt: FloatFmt) extends Bundle {
 
 最后，把多周期第一版的延迟也放到表格里，和前面的开源实现一起比较：
 
-| Version               | FP32 Division                           | FP64 Division                           |
-|-----------------------|-----------------------------------------|-----------------------------------------|
-| hardfloat small 1-bit | 1(special)/25(manA>=manB)/26(manA<manB) | 1(special)/54(manA>=manB)/55(manA<manB) |
-| hardfloat small 2-bit | 1(special)/14(non-special)              | 1(special)/28(non-special)              |
-| hardfloat F64         | N/A                                     | 1(special)/18(non-special)              |
-| fudian                | 3-11                                    | 3-18                                    |
-| our multicycle v1     | 26                                      | 55                                      |
+| Version               | Radix    | FP32 Division                           | FP64 Division                           |
+|-----------------------|----------|-----------------------------------------|-----------------------------------------|
+| hardfloat small 1-bit | radix-2  | 1(special)/25(manA>=manB)/26(manA<manB) | 1(special)/54(manA>=manB)/55(manA<manB) |
+| hardfloat small 2-bit | radix-4  | 1(special)/14(non-special)              | 1(special)/28(non-special)              |
+| hardfloat F64         | N/A      | N/A                                     | 1(special)/18(non-special)              |
+| fudian                | radix-16 | 3-11                                    | 3-18                                    |
+| our multicycle v1     | radix-2  | 26                                      | 55                                      |
 
 ## 多周期第二版：每周期做两个 radix-2 SRT 除法
 
@@ -1277,7 +1277,7 @@ class FDivMultiCycleIO(val fmt: FloatFmt) extends Bundle {
   }
 ```
 
-在 [ASAP7](https://github.com/The-OpenROAD-Project/asap7) TT、2GHz 目标下，再评估多周期第一版和多周期第一版的面积和延迟，结果如下：
+在 [ASAP7](https://github.com/The-OpenROAD-Project/asap7) TT、2GHz 目标下，再评估多周期第一版和多周期第二版的面积和延迟，结果如下：
 
 - FP32 面积：多周期第一版 186 um^2，多周期第二版 213 um^2
 - FP32 延迟：多周期第一版 0.46 ns，多周期第二版 0.48 ns
@@ -1286,16 +1286,16 @@ class FDivMultiCycleIO(val fmt: FloatFmt) extends Bundle {
 
 也还是满足 2GHz 的时序要求的，面积多了一些，但从延迟上来讲，是非常值得的：
 
-| Version               | FP32 Division                           | FP64 Division                           |
-|-----------------------|-----------------------------------------|-----------------------------------------|
-| hardfloat small 1-bit | 1(special)/25(manA>=manB)/26(manA<manB) | 1(special)/54(manA>=manB)/55(manA<manB) |
-| hardfloat small 2-bit | 1(special)/14(non-special)              | 1(special)/28(non-special)              |
-| hardfloat F64         | N/A                                     | 1(special)/18(non-special)              |
-| fudian                | 3-11                                    | 3-18                                    |
-| our multicycle v1     | 26                                      | 55                                      |
-| our multicycle v2     | 14                                      | 28                                      |
+| Version               | Radix    | FP32 Division                           | FP64 Division                           |
+|-----------------------|----------|-----------------------------------------|-----------------------------------------|
+| hardfloat small 1-bit | radix-2  | 1(special)/25(manA>=manB)/26(manA<manB) | 1(special)/54(manA>=manB)/55(manA<manB) |
+| hardfloat small 2-bit | radix-4  | 1(special)/14(non-special)              | 1(special)/28(non-special)              |
+| hardfloat F64         | N/A      | N/A                                     | 1(special)/18(non-special)              |
+| fudian                | radix-16 | 3-11                                    | 3-18                                    |
+| our multicycle v1     | radix-2  | 26                                      | 55                                      |
+| our multicycle v2     | radix-4  | 14                                      | 28                                      |
 
-不过，如果继续每周期做三个 radix-2 SRT 除法，就达不到 2 GHz 的频率目标了：FP64 下延迟增加到 0.53 ns，当然，计算的周期数也分别从 V2 的 14（FP32）和 28（FP64）降低到了 10（FP32）和 19（FP64）。这意味着，想要实现更高的 radix，需要进一步优化时序。
+不过，如果每周期做三个 radix-2 SRT 除法，就达不到 2 GHz 的频率目标了：FP64 的延迟会增加到 0.53 ns。周期数倒是能分别降到 10（FP32）和 19（FP64），低于第二版的 14 和 28。可见，想进一步提高 radix，还需要继续优化时序。
 
 ## 参考
 
