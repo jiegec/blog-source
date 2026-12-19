@@ -777,7 +777,7 @@ $$
 在 [ASAP7](https://github.com/The-OpenROAD-Project/asap7) TT、2GHz 目标下，评估第五版和第六版在 FP32 格式下的面积和延迟，结果如下：
 
 - 面积：第五版 1044 um^2，第六版 1157 um^2
-- 延迟：第五版 4.99 ns，第六版 4.10 ns
+- 延迟：第五版 4.99 ns，第六版 4.11 ns
 
 第六版的面积大了一些，但延迟明显下降。核心改动是把 Mux 的判断条件，从依赖本轮做差的结果，变成直接看上一轮余数的符号。
 
@@ -1072,6 +1072,18 @@ $$
       val negBSmall = (0.U((fmt.mBits + 2).W) - bSmall).asSInt
       val remainderNonZero = finalS =/= 0.S && finalS =/= negBSmall
 ```
+
+在 [ASAP7](https://github.com/The-OpenROAD-Project/asap7) TT、2GHz 目标下，评估第五版到第七版在 FP32 格式下的面积和延迟，结果如下：
+
+- 面积：第五版 1044 um^2，第六版 1157 um^2，第七版 714 um^2
+- 延迟：第五版 4.99 ns，第六版 4.11 ns，第七版 4.09 ns
+
+看起来第七版的延迟降低不明显，但这是因为 FP32 的 mBits 只有 23，即使用 CPA，它的进位链相比更复杂的商选择逻辑没有那么大的劣势。但如果放到 FP64 下再做对比：
+
+- 面积：第六版 5398 um^2，第七版 2512 um^2
+- 延迟：第六版 10.02 ns，第七版 8.27 ns
+
+这样优势就很明显了，因为 FP64 的 CPA 进位链太长了。
 
 ## 从纯组合逻辑到多周期
 
