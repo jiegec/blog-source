@@ -948,7 +948,7 @@ $$
 
     把所有位按权重 $2^i$ 相加，中间的 $C_{out,i}$ 与更高一位的 $C_{in,i+1}$ 抵消，只剩整个 4:2 CSA 的 $C_{in}$ 和最高位产生的 $C_{out}$。后者权重为 $2^n$，这正是最前面的整体公式里 $C_{out}\cdot2^n$ 的来源。
 
-接下来，来到代码实现。首先，第一轮的时候，计算余数等于 A - B，那么余数一定在 $$[-B, B)$$ 的范围里，就可以开始后续的 SRT 除法了。计算 A-B 的时候，就可以用 CSA 来实现：A + ~B + 1，得到余数的 carry-save form。
+接下来看代码实现。首先，把初始余数设为 $A-B$。由于 $A,B$ 都是 normalized 后的尾数，$A-B\in[-B,B)$，正好满足后面 SRT 迭代的前提。计算 $A-B$ 时可以用 CSA 来做：$A-B=A+\sim B+1$，直接得到余数的 carry-save form。
 
 ```scala
       val bUInt = step1.manBActual.pad(fmt.mBits + 3)
@@ -978,7 +978,7 @@ $$
       carryIter(0) := initCarry(fmt.mBits + 1, 0)
 ```
 
-接下来，就是根据 carry-save form 的 S 和 C 的最高四位之和，来判断商是多少，根据商是 -1、0 还是 1，分别用三个 CSA 算出三种情况下新的余数，最后 Mux 选出下一轮的余数，并记录下这一位的商是多少：用 posDigit 记录哪些位的商是 1，negDigit 记录哪些位的商是 -1，二者都没有记录的位的商就是 0。
+接下来，用 $S$ 和 $C$ 的最高 4 位之和估计商位。按商位取 $-1$、$0$ 或 $1$，并行地用三个 CSA 算三种情况下新的余数，再用 MUX 选出下一轮的余数。同时记录本轮的商位：`posDigit` 记录商为 $1$ 的位，`negDigit` 记录商为 $-1$ 的位，两者均未记录的位商为 $0$。
 
 ```scala
       // One independent Bool per quotient digit.  posDigit(0) is the
@@ -1032,7 +1032,7 @@ $$
       }
 ```
 
-最后，还得用一个 CPA 把余数从 carry-save form 恢复回精确值：
+最后，再用一个 CPA 把余数从 carry-save form 还原成精确值：
 
 ```scala
       // Final residual R = sum + 2*carry, kept modulo the signed
@@ -1045,7 +1045,7 @@ $$
           )).asSInt
 ```
 
-根据 posDigit/negDigit 和余数精确值的符号，计算出实际的商：
+根据 `posDigit`、`negDigit` 和精确余数的符号，恢复出实际的商：
 
 ```scala
       val rNegative = finalS(fmt.mBits + 1)
@@ -1062,7 +1062,7 @@ $$
       val resMan = resSum(fmt.mBits + 2, 0)
 ```
 
-再根据余数的大小来计算 sticky bit：
+最后判断精确余数是否为零，用来计算 sticky bit；注意 `finalS == -B` 也要按零处理：
 
 ```scala
       // Corrected residual is zero iff finalS is 0 or -B; precompute -B in
