@@ -1085,7 +1085,7 @@ $$
 
 这时优势就明显了：FP64 的 CPA 进位链长得多；换成 CSA 并只用高位取商之后，关键路径就短了许多。
 
-## 从纯组合逻辑到多周期
+## 第八版：从纯组合逻辑到多周期
 
 但是，如果你去观察商用 CPU 的浮点除法指令，你会发现它们通常是用多周期而非流水线实现的，这是有原因的。
 
@@ -1122,6 +1122,55 @@ $$
 这里的延迟定义为：若浮点除法单元在周期 i 握手并接收一个请求，则在周期 i+lat 时输出合法数据，包括商和 exception flags。fudian 的实现会提前一个周期给出 valid 信号；但为了统一口径，这里以数据 valid 的那个周期计算延迟。
 
 再看我们的实现：第七版的 FP32 延迟是 4.09 ns，FP64 延迟是 8.27 ns，主要瓶颈是多轮商的计算。其中 FP32 计算了 25 轮，FP64 计算了 54 轮。先不考虑其他部分的逻辑，粗略平均下来，每一轮大约是 0.16 ns。如果改成多周期、每周期只做一轮 radix-2 的 SRT 除法，时序余量应该会比较充裕；这样每周期还可以做更大 radix 的除法，比如 radix-4 甚至 radix-16，从而减少周期数。
+
+第八版把第七版从组合逻辑改成状态机，从而变成多周期的计算。首先是 I/O 上，采用 Decoupled（ready-valid）握手来作为输入信号，Valid 做完输出信号（没有反压）：
+
+```scala
+class FDivMultiCycleReq(val fmt: FloatFmt) extends Bundle {
+
+  /** Raw bits of the first operand. */
+  val a = Input(UInt(fmt.width.W))
+
+  /** Raw bits of the second operand. */
+  val b = Input(UInt(fmt.width.W))
+
+  /** Rounding mode input. */
+  val roundingMode = Input(RoundingMode())
+
+  /** Tininess mode input. */
+  val tininessMode = Input(TininessMode())
+}
+
+class FDivMultiCycleResp(val fmt: FloatFmt) extends Bundle {
+
+  /** Raw bits of the result. */
+  val res = Output(UInt(fmt.width.W))
+
+  /** Exception flags. */
+  val flags = Output(new FloatFlags)
+}
+
+/** Inputs and result of a multi-cycle floating-point divider.
+  *
+  * @param fmt
+  *   format of the operands and the result
+  */
+class FDivMultiCycleIO(val fmt: FloatFmt) extends Bundle {
+  val input = Flipped(Decoupled(new FDivMultiCycleReq(fmt)))
+  val output = Valid(new FDivMultiCycleResp(fmt))
+}
+```
+
+实现方面，简单地分成三个状态：sInput、sIterate 和 sOutput。sInput 就是原来的第一步，把输入存下来，把 subnormal 转成 normal，再计算 A - B 得到初始的 carry-save form；sIterate 就是每一轮的 radix-2 SRT；sOutput 就是把商给计算出来，剩下的 rounding 和 exception flag 计算。具体实现这里就不写了，只是把计算逻辑拆分成了多周期。
+
+在 [ASAP7](https://github.com/The-OpenROAD-Project/asap7) TT、2GHz 目标下，再评估第七版和第八版的面积和延迟，结果如下：
+
+- FP32 面积：第七版 714 um^2，第八版 186 um^2
+- FP32 延迟：第七版 4.09 ns，第八版 0.46 ns
+- FP64 面积：第七版 2512 um^2，第八版 387 um^2
+- FP64 延迟：第七版 8.27 ns，第八版 0.49 ns
+
+可见完全满足了 2GHz 的频率要求，实际延迟可能会更低，因为达到频率要求后就没有继续优化了。可见，改成多周期之后，省下了大量的面积，因为原来每一轮的组合逻辑不能复用；而改成多周期以后，radix-2 的 SRT 除法只有了一份逻辑。
 
 ## 参考
 
