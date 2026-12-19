@@ -793,7 +793,7 @@ $$
 
 那么，为了能够估计，只能牺牲一下函数定义：允许一个横坐标对应多个纵坐标，无论选哪个都可以，只要最后能得到正确的商。这样，就可以在不再是函数的“分段函数”里，模糊化边界的判断，只要能确定进位与否都落在某个区间里，就可以用对应区间的公式来计算。
 
-SRT 除法就是这么做的（目前是 Radix-2，后面会讲更高的 Radix）：每一位商可以取 -1、0 和 1 三种情况。在 $-B\le s_j<B$ 的前提下，下一轮余数也要保证 $-B\le s_{j+1}<B$。三种商各自合法的范围是：
+SRT 除法就是这么做的（目前是 Radix-2，意思是每轮处理 1 位的商，后面会讲更高的 Radix）：每一位商可以取 -1、0 和 1 三种情况。在 $-B\le s_j<B$ 的前提下，下一轮余数也要保证 $-B\le s_{j+1}<B$。三种商各自合法的范围是：
 
 - 商取 -1：$-2B \le 2s_j < 0$，此时 $s_{j+1} = 2s_j + B$
 - 商取 0：$-B \le 2s_j < B$，此时 $s_{j+1} = 2s_j$
@@ -965,6 +965,13 @@ $$
 这样就可以在面积可控的情况下实现一个多周期的浮点除法单元，并且在一些可以提前确定结果的情况下减少延迟。
 
 另一方面，Intel 的 CPU 在单精度浮点除法的延迟上也能看到代际变化：在 [Agner Fog 的指令表](https://www.agner.org/optimize/instruction_tables.pdf) 里，Haswell 的 DIVSS/DIVPS 延迟仍写成 10–13 个周期的范围，Boardwell 则变成了固定的 11 个周期；[uops.info](https://uops.info/html-instr/VDIVPS_YMM_YMM_YMM.html) 上 Arrow Lake-P 的 VDIVPS 更是只有 7 个周期。整数除法则依核心而异：Arrow Lake 的 P 核是固定延迟，E 核仍给出延迟范围。
+
+开源代码方面，也给出了很不一样的实现：
+
+- [berkeley-hardfloat](https://github.com/ucb-bar/berkeley-hardfloat) 实现了两种浮点除法单元：
+    - DivSqrtRecFN_small: radix-2 的恢复余数除法，每周期进行一轮或两轮（打开 divSqrtOpt_twoBitsPerCycle 设置）的计算
+    - DivSqrtRecF64_mulAddZ31: 用牛顿迭代法求商
+- [fudian](https://github.com/OpenXiangShan/fudian) 实现的是 radix-4 的 SRT 除法，每周期进行两轮，等价于 radix-16
 
 ## 参考
 
