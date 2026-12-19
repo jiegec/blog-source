@@ -962,7 +962,7 @@ $$
 4. 如果 A 除以 B 的商无法精确表示，也就是余数一直不等于零，那么状态机就要一直迭代，直到计算出所有需要的位数，就像上面组合逻辑实现的那样，周期数会很多，正比于 mBits
 5. 特别地，如果商是 subnormal，那么计算到 subnormal 的 LSB 及其 rounding 的时候，也可以提前结束，不用把整个商算出来再截断
 
-这样就可以在面积可控的情况下实现一个多周期的浮点除法单元，并且在一些可以提前确定结果的情况下减少延迟。
+这样就可以在面积可控的情况下实现一个多周期的浮点除法单元，并且在一些可以提前确定结果的情况下减少延迟。计算商的部分，实现的是 radix-16 的除法，4 bit/cycle。
 
 另一方面，Intel CPU 的单精度浮点除法延迟也有明显的代际差异：在 [Agner Fog 的指令表](https://www.agner.org/optimize/instruction_tables.pdf)里，Haswell 的 DIVSS/DIVPS 延迟仍是一个 10–13 个周期的范围，Broadwell 则变成固定的 11 个周期；[uops.info](https://uops.info/html-instr/VDIVPS_YMM_YMM_YMM.html)上 Arrow Lake-P 的 VDIVPS 更是只有 7 个周期。整数除法则因核心而异：Arrow Lake 的 P 核是固定延迟，E 核给出的仍是延迟范围。
 
