@@ -891,7 +891,7 @@ $$
 
     ![4:2 CSA 的进位链](./write-a-fpu-fdiv-csa-4-2.png)
 
-    4:2 CSA 的每一位可以看成两个全加器：先把 $X_i,Y_i,Z_i$ 相加，再把它们的和与 $W_i,C_{in,i}$ 相加。记
+    4:2 CSA 的每一位可以这样实现。记
 
     $$
     P_1=X_i\oplus Y_i,\qquad P_2=Z_i\oplus W_i,\qquad P_3=P_1\oplus P_2,
@@ -905,7 +905,7 @@ $$
     C_i=\operatorname{MUX}(P_3,C_{in,i},W_i).
     $$
 
-    这里 $\operatorname{MUX}(s,a,b)$ 在 $s=1$ 时取 $a$，否则取 $b$。$C_{out,i}$ 是前三个数相加得到的进位，只和 $X_i,Y_i,Z_i$ 有关，不依赖 $C_{in,i}$。所以，虽然低位的 $C_{out,i}$ 会接到高位的 $C_{in,i+1}$，但 $C_{out,i}$ 的生成不经过 $C_{in,i}$，各列的 $C_{out,i}$ 可以并行算出。$C_i$ 是第二个全加器的进位，它会用到 $C_{in,i}$。
+    这里 $\operatorname{MUX}(s,a,b)$ 在 $s=1$ 时取 $a$，否则取 $b$。按上面的定义，$C_{out,i}$ 只和 $X_i,Y_i,Z_i$ 有关，不依赖 $C_{in,i}$；而 $C_i$ 和 $S_i$ 都会用到 $C_{in,i}$。所以，虽然低位的 $C_{out,i}$ 会接到高位的 $C_{in,i+1}$，但 $C_{out,i}$ 的生成不经过 $C_{in,i}$，各列的 $C_{out,i}$ 可以并行算出。
 
     为了验证，把输入的全部 32 种组合列成真值表。输入列按 $X_i,Y_i,Z_i,W_i,C_{in,i}$ 的顺序写，表中也列出了 $P_1,P_2,P_3$：
 
