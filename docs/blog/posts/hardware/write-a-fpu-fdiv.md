@@ -1106,7 +1106,7 @@ $$
 开源实现的思路也各不相同：
 
 - [berkeley-hardfloat](https://github.com/ucb-bar/berkeley-hardfloat) 提供两种浮点除法单元：
-    - DivSqrtRecFN_small：radix-2 的恢复余数除法，可配置为每周期进行一轮（1 bit/cycle），或打开 `divSqrtOpt_twoBitsPerCycle` 后每周期进行两轮（2 bit/cycle）
+    - DivSqrtRecFN_small：radix-2 的恢复余数除法，可配置为每周期进行一轮（1 bit/cycle），或打开 `divSqrtOpt_twoBitsPerCycle` 后每周期进行两轮（2 bit/cycle，相当于 radix-4）
     - DivSqrtRecF64_mulAddZ31：用牛顿迭代法求商
 - [fudian](https://github.com/OpenXiangShan/fudian) 则是 radix-4 的 SRT 除法，每周期执行两轮 radix-4 迭代，相当于 radix-16（4 bit/cycle）
 
@@ -1118,6 +1118,8 @@ $$
 | hardfloat small 2-bit | 1(special)/14(non-special)              | 1(special)/28(non-special)              |
 | hardfloat F64         | N/A                                     | 1(special)/18(non-special)              |
 | fudian                | 3-11                                    | 3-18                                    |
+
+回到我们的实现来：第七版 FP32 延迟是 4.09 ns，FP64 延迟是 8.27 ns，主要的瓶颈就是多轮的商的计算。其中 FP32 计算了 25 轮，FP64 计算了 54 轮。如果不考虑其他部分的逻辑，平均下来，粗略估计每一轮也就 0.16 ns 左右。所以如果改成多周期，每周期只做一轮 radix-2 的 SRT 除法，那时序的余量可能就比较多了，所以可以每周期做更大 radix 的除法，比如 radix-4 甚至 radix-16，从而减少周期数。
 
 ## 参考
 
