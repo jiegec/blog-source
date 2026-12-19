@@ -1182,6 +1182,119 @@ class FDivMultiCycleIO(val fmt: FloatFmt) extends Bundle {
 | fudian                | 3-11                                    | 3-18                                    |
 | our multicycle v1     | 26                                      | 55                                      |
 
+## 多周期第二版：每周期做两个 radix-2 SRT 除法
+
+接下来，就在多周期第一版的基础上，尝试改进延迟。既然多周期第一版的问题是，每周期只做一次 radix-2 SRT 除法，时序还有很多余量，那就每周期做两次 radix-2 SRT 除法，实现 2 bit/cycle 的效果。实现也很简单，就是把原来的 radix-2 SRT 除法逻辑封装成一个 Scala 函数，然后每周期做两次函数调用，实现组合逻辑的级联；然后更新状态机，根据 mBits 的奇偶性判断怎么取结果：
+
+```scala
+  // Three control states: input decode, radix-2 SRT iterations, output
+  // normalization/rounding.  There are mBits + 2 radix-2 digits in total and
+  // each iteration cycle produces two of them, except the last cycle of an
+  // odd-length format (e.g. fp32 has 25 digits), which produces one.
+  val sInput :: sIterate :: sOutput :: Nil = Enum(3)
+  val state = RegInit(sInput)
+  val totalDigits = fmt.mBits + 2
+  val iterCycles = (totalDigits + 1) / 2
+  val oddDigits = totalDigits % 2 == 1
+  val lastCycle = (iterCycles - 1).U
+  val iter = RegInit(0.U(log2Ceil(iterCycles).W))
+
+  /** Advance the radix-2 SRT recurrence by one digit.
+    *
+    * Returns the next carry-save residual and the quotient masks after
+    * shifting in one digit.
+    */
+  def srtStep(
+      sumIn: UInt,
+      carryIn: UInt,
+      posIn: UInt,
+      negIn: UInt
+  ): (UInt, UInt, UInt, UInt) = {
+    // Operands to the update CSA: 2*sum + 4*carry - qB.
+    val sumShift = Cat(sumIn(fmt.mBits + 1, 0), 0.U(1.W))
+    val carryShift = Cat(carryIn(fmt.mBits, 0), 0.U(2.W))
+    // Raw 4-bit slices for the high-bit estimate.
+    val sumTop = sumIn(fmt.mBits + 2, fmt.mBits - 1)
+    val carryTop = carryIn(fmt.mBits + 1, fmt.mBits - 2)
+    // Low 4 bits of the two floor values.  Their sum modulo 16 is
+    // the signed 4-bit TS described above.
+    val estimate = (sumTop +& carryTop)(3, 0).asSInt
+    // Precompute all three CSA candidates in parallel with digit
+    // selection.  For q = +1, add 1 to the shifted sum and use ~B,
+    // since (2 * sum + 1) + 4 * carry + ~B = 2R - B.
+    val sumShiftPlusOne = Cat(sumIn(fmt.mBits + 1, 0), 1.U(1.W))
+    val (sumPos, carryPos) = csa(sumShiftPlusOne, carryShift, negBUInt)
+    val (sumNeg, carryNeg) = csa(sumShift, carryShift, bUInt)
+    val (sumZero, carryZero) =
+      csa(sumShift, carryShift, 0.U((fmt.mBits + 3).W))
+    val digitPositive = estimate >= 0.S
+    val digitNegative = estimate < -1.S
+    // q = +1 / -1 / 0
+    val nextSum = Mux(
+      digitPositive, sumPos,
+      Mux(digitNegative, sumNeg, sumZero)
+    )
+    val nextCarry = Mux(
+      digitPositive, carryPos(fmt.mBits + 1, 0),
+      Mux(
+        digitNegative,
+        carryNeg(fmt.mBits + 1, 0),
+        carryZero(fmt.mBits + 1, 0)
+      )
+    )
+    // Append this digit to the signed-digit quotient masks.  Starting with
+    // q0 = +1 in posReg, shifting left places q0 at bit mBits + 2 after
+    // all mBits + 2 digits.
+    val nextPos = Cat(posIn(fmt.mBits + 1, 0), digitPositive.asUInt)
+    val nextNeg = Cat(negIn(fmt.mBits + 1, 0), digitNegative.asUInt)
+    (nextSum, nextCarry, nextPos, nextNeg)
+  }
+
+  // Two radix-2 SRT digit steps per iteration cycle.  The second step consumes
+  // the first step's next residual/digit masks.  If the total number of
+  // digits is odd, the final cycle performs only the first step so the
+  // quotient masks are shifted exactly mBits + 2 times.
+  val (sum1, carry1, pos1, neg1) =
+    srtStep(sumReg, carryReg, posReg, negReg)
+  val (sum2, carry2, pos2, neg2) =
+    srtStep(sum1, carry1, pos1, neg1)
+  val lastSingleStep = if (oddDigits) iter === lastCycle else false.B
+  val nextSum = Mux(lastSingleStep, sum1, sum2)
+  val nextCarry = Mux(lastSingleStep, carry1, carry2)
+  val nextPos = Mux(lastSingleStep, pos1, pos2)
+  val nextNeg = Mux(lastSingleStep, neg1, neg2)
+
+  when(state === sIterate) {
+    sumReg := nextSum
+    carryReg := nextCarry
+    posReg := nextPos
+    negReg := nextNeg
+    when(iter === lastCycle) {
+      state := sOutput
+    }.otherwise {
+      iter := iter + 1.U
+    }
+  }
+```
+
+在 [ASAP7](https://github.com/The-OpenROAD-Project/asap7) TT、2GHz 目标下，再评估多周期第一版和多周期第一版的面积和延迟，结果如下：
+
+- FP32 面积：多周期第一版 186 um^2，多周期第二版 213 um^2
+- FP32 延迟：多周期第一版 0.46 ns，多周期第二版 0.48 ns
+- FP64 面积：多周期第一版 387 um^2，多周期第二版 437 um^2
+- FP64 延迟：多周期第一版 0.49 ns，多周期第二版 0.49 ns
+
+也还是满足 2GHz 的时序要求的，面积多了一些，但从延迟上来讲，是非常值得的：
+
+| Version               | FP32 Division                           | FP64 Division                           |
+|-----------------------|-----------------------------------------|-----------------------------------------|
+| hardfloat small 1-bit | 1(special)/25(manA>=manB)/26(manA<manB) | 1(special)/54(manA>=manB)/55(manA<manB) |
+| hardfloat small 2-bit | 1(special)/14(non-special)              | 1(special)/28(non-special)              |
+| hardfloat F64         | N/A                                     | 1(special)/18(non-special)              |
+| fudian                | 3-11                                    | 3-18                                    |
+| our multicycle v1     | 26                                      | 55                                      |
+| our multicycle v2     | 14                                      | 28                                      |
+
 ## 参考
 
 最后给出一些文档，供实现时参考：
