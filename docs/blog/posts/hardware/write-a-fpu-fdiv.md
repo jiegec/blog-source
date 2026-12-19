@@ -964,14 +964,14 @@ $$
 
 这样就可以在面积可控的情况下实现一个多周期的浮点除法单元，并且在一些可以提前确定结果的情况下减少延迟。
 
-另一方面，Intel 的 CPU 在单精度浮点除法的延迟上也能看到代际变化：在 [Agner Fog 的指令表](https://www.agner.org/optimize/instruction_tables.pdf) 里，Haswell 的 DIVSS/DIVPS 延迟仍写成 10–13 个周期的范围，Boardwell 则变成了固定的 11 个周期；[uops.info](https://uops.info/html-instr/VDIVPS_YMM_YMM_YMM.html) 上 Arrow Lake-P 的 VDIVPS 更是只有 7 个周期。整数除法则依核心而异：Arrow Lake 的 P 核是固定延迟，E 核仍给出延迟范围。
+另一方面，Intel CPU 的单精度浮点除法延迟也有明显的代际差异：在 [Agner Fog 的指令表](https://www.agner.org/optimize/instruction_tables.pdf)里，Haswell 的 DIVSS/DIVPS 延迟仍是一个 10–13 个周期的范围，Broadwell 则变成固定的 11 个周期；[uops.info](https://uops.info/html-instr/VDIVPS_YMM_YMM_YMM.html)上 Arrow Lake-P 的 VDIVPS 更是只有 7 个周期。整数除法则因核心而异：Arrow Lake 的 P 核是固定延迟，E 核给出的仍是延迟范围。
 
-开源代码方面，也给出了很不一样的实现：
+开源实现的思路也各不相同：
 
-- [berkeley-hardfloat](https://github.com/ucb-bar/berkeley-hardfloat) 实现了两种浮点除法单元：
-    - DivSqrtRecFN_small: radix-2 的恢复余数除法，每周期进行一轮（1 bit/cycle）或两轮（打开 divSqrtOpt_twoBitsPerCycle 设置，2 bit/cycle）的计算
-    - DivSqrtRecF64_mulAddZ31: 用牛顿迭代法求商
-- [fudian](https://github.com/OpenXiangShan/fudian) 实现的是 radix-4 的 SRT 除法，每周期进行两轮，等价于 radix-16，4 bit/cycle
+- [berkeley-hardfloat](https://github.com/ucb-bar/berkeley-hardfloat) 提供两种浮点除法单元：
+    - DivSqrtRecFN_small：radix-2 的恢复余数除法，可配置为每周期进行一轮（1 bit/cycle），或打开 `divSqrtOpt_twoBitsPerCycle` 后每周期进行两轮（2 bit/cycle）
+    - DivSqrtRecF64_mulAddZ31：用牛顿迭代法求商
+- [fudian](https://github.com/OpenXiangShan/fudian) 则是 radix-4 的 SRT 除法，每周期执行两轮 radix-4 迭代，相当于 radix-16（4 bit/cycle）
 
 ## 参考
 
