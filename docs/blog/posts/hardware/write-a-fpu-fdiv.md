@@ -964,7 +964,7 @@ $$
 
 这样就可以在面积可控的情况下实现一个多周期的浮点除法单元，并且在一些可以提前确定结果的情况下减少延迟。
 
-另一方面，Intel 的 CPU 在单精度浮点除法的延迟上也能看到代际变化：在 [Agner Fog 的指令表](https://www.agner.org/optimize/instruction_tables.pdf) 里，Haswell 的 DIVSS/DIVPS 延迟仍写成 10–13 个周期的范围，Skylake 则变成了固定的 11 个周期；[uops.info](https://uops.info/html-instr/VDIVPS_YMM_YMM_YMM.html) 上 Arrow Lake-P 的 VDIVPS 更是只有 7 个周期。整数除法则依核心而异：Arrow Lake 的 P 核是固定延迟，E 核仍给出延迟范围。
+另一方面，Intel 的 CPU 在单精度浮点除法的延迟上也能看到代际变化：在 [Agner Fog 的指令表](https://www.agner.org/optimize/instruction_tables.pdf) 里，Haswell 的 DIVSS/DIVPS 延迟仍写成 10–13 个周期的范围，Boardwell 则变成了固定的 11 个周期；[uops.info](https://uops.info/html-instr/VDIVPS_YMM_YMM_YMM.html) 上 Arrow Lake-P 的 VDIVPS 更是只有 7 个周期。整数除法则依核心而异：Arrow Lake 的 P 核是固定延迟，E 核仍给出延迟范围。
 
 ## 参考
 
