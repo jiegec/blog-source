@@ -1172,7 +1172,7 @@ class FDivMultiCycleIO(val fmt: FloatFmt) extends Bundle {
 
 可见完全满足了 2GHz 的频率要求，实际延迟可能会更低，因为达到频率要求后就没有继续优化了。可见，改成多周期之后，省下了大量的面积，因为原来每一轮的组合逻辑不能复用；而改成多周期以后，radix-2 的 SRT 除法只有了一份逻辑。
 
-把第八版的延迟也放到表格里，一起比较：
+最后，把第八版的延迟也放到表格里，和前面的开源实现一起比较：
 
 | Version               | FP32 Division                           | FP64 Division                           |
 |-----------------------|-----------------------------------------|-----------------------------------------|
@@ -1180,7 +1180,7 @@ class FDivMultiCycleIO(val fmt: FloatFmt) extends Bundle {
 | hardfloat small 2-bit | 1(special)/14(non-special)              | 1(special)/28(non-special)              |
 | hardfloat F64         | N/A                                     | 1(special)/18(non-special)              |
 | fudian                | 3-11                                    | 3-18                                    |
-| fdiv multicycle v8    | 26                                      | 55                                      |
+| our multicycle v8     | 26                                      | 55                                      |
 
 ## 参考
 
