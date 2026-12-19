@@ -969,9 +969,9 @@ $$
 开源代码方面，也给出了很不一样的实现：
 
 - [berkeley-hardfloat](https://github.com/ucb-bar/berkeley-hardfloat) 实现了两种浮点除法单元：
-    - DivSqrtRecFN_small: radix-2 的恢复余数除法，每周期进行一轮或两轮（打开 divSqrtOpt_twoBitsPerCycle 设置）的计算
+    - DivSqrtRecFN_small: radix-2 的恢复余数除法，每周期进行一轮（1 bit/cycle）或两轮（打开 divSqrtOpt_twoBitsPerCycle 设置，2 bit/cycle）的计算
     - DivSqrtRecF64_mulAddZ31: 用牛顿迭代法求商
-- [fudian](https://github.com/OpenXiangShan/fudian) 实现的是 radix-4 的 SRT 除法，每周期进行两轮，等价于 radix-16
+- [fudian](https://github.com/OpenXiangShan/fudian) 实现的是 radix-4 的 SRT 除法，每周期进行两轮，等价于 radix-16，4 bit/cycle
 
 ## 参考
 
