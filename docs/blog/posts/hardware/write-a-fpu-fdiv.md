@@ -1085,7 +1085,7 @@ $$
 
 这时优势就明显了：FP64 的 CPA 进位链长得多；换成 CSA 并只用高位取商之后，关键路径就短了许多。
 
-## 第八版：从纯组合逻辑到多周期
+## 多周期第一版：从纯组合逻辑到多周期
 
 但是，如果你去观察商用 CPU 的浮点除法指令，你会发现它们通常是用多周期而非流水线实现的，这是有原因的。
 
@@ -1163,16 +1163,16 @@ class FDivMultiCycleIO(val fmt: FloatFmt) extends Bundle {
 
 实现方面，简单地分成三个状态：sInput、sIterate 和 sOutput。sInput 就是原来的第一步，把输入存下来，把 subnormal 转成 normal，再计算 A - B 得到初始的 carry-save form；sIterate 就是每一轮的 radix-2 SRT；sOutput 就是把商给计算出来，剩下的 rounding 和 exception flag 计算。具体实现这里就不写了，只是把计算逻辑拆分成了多周期。
 
-在 [ASAP7](https://github.com/The-OpenROAD-Project/asap7) TT、2GHz 目标下，再评估第七版和第八版的面积和延迟，结果如下：
+在 [ASAP7](https://github.com/The-OpenROAD-Project/asap7) TT、2GHz 目标下，再评估第七版和多周期第一版的面积和延迟，结果如下：
 
-- FP32 面积：第七版 714 um^2，第八版 186 um^2
-- FP32 延迟：第七版 4.09 ns，第八版 0.46 ns
-- FP64 面积：第七版 2512 um^2，第八版 387 um^2
-- FP64 延迟：第七版 8.27 ns，第八版 0.49 ns
+- FP32 面积：第七版 714 um^2，多周期第一版 186 um^2
+- FP32 延迟：第七版 4.09 ns，多周期第一版 0.46 ns
+- FP64 面积：第七版 2512 um^2，多周期第一版 387 um^2
+- FP64 延迟：第七版 8.27 ns，多周期第一版 0.49 ns
 
 可见完全满足了 2GHz 的频率要求，实际延迟可能会更低，因为达到频率要求后就没有继续优化了。可见，改成多周期之后，省下了大量的面积，因为原来每一轮的组合逻辑不能复用；而改成多周期以后，radix-2 的 SRT 除法只有了一份逻辑。
 
-最后，把第八版的延迟也放到表格里，和前面的开源实现一起比较：
+最后，把多周期第一版的延迟也放到表格里，和前面的开源实现一起比较：
 
 | Version               | FP32 Division                           | FP64 Division                           |
 |-----------------------|-----------------------------------------|-----------------------------------------|
@@ -1180,7 +1180,7 @@ class FDivMultiCycleIO(val fmt: FloatFmt) extends Bundle {
 | hardfloat small 2-bit | 1(special)/14(non-special)              | 1(special)/28(non-special)              |
 | hardfloat F64         | N/A                                     | 1(special)/18(non-special)              |
 | fudian                | 3-11                                    | 3-18                                    |
-| our multicycle v8     | 26                                      | 55                                      |
+| our multicycle v1     | 26                                      | 55                                      |
 
 ## 参考
 
