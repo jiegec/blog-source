@@ -948,6 +948,131 @@ $$
 
     把所有位按权重 $2^i$ 相加，中间的 $C_{out,i}$ 与更高一位的 $C_{in,i+1}$ 抵消，只剩整个 4:2 CSA 的 $C_{in}$ 和最高位产生的 $C_{out}$。后者权重为 $2^n$，这正是最前面的整体公式里 $C_{out}\cdot2^n$ 的来源。
 
+接下来，来到代码实现。首先，第一轮的时候，计算余数等于 A - B，那么余数一定在 $$[-B, B)$$ 的范围里，就可以开始后续的 SRT 除法了。计算 A-B 的时候，就可以用 CSA 来实现：A + ~B + 1，得到余数的 carry-save form。
+
+```scala
+      val bUInt = step1.manBActual.pad(fmt.mBits + 3)
+      val negBUInt = ~bUInt
+      val sumIter =
+        Wire(Vec(fmt.mBits + 3, UInt((fmt.mBits + 3).W)))
+      val carryIter =
+        Wire(Vec(fmt.mBits + 3, UInt((fmt.mBits + 2).W)))
+
+      // Equal-width 3:2 carry-save adder.  Both sum and carry have the
+      // operand width; carry is returned unshifted.
+      def csa(a: UInt, b: UInt, c: UInt): (UInt, UInt) = {
+        val w = a.getWidth
+        assert(b.getWidth == w)
+        assert(c.getWidth == w)
+        val sum = a ^ b ^ c
+        val carry = (a & b) | (a & c) | (b & c)
+        (sum, carry)
+      }
+
+      // Initial residual R(0) = A - B = A + ~B + 1.  Use one 3:2 CSA so
+      // no separate wide subtractor is needed on the input path.
+      val aUInt = step1.manAActual.pad(fmt.mBits + 3)
+      val (initSum, initCarry) =
+        csa(aUInt, negBUInt, 1.U((fmt.mBits + 3).W))
+      sumIter(0) := initSum
+      carryIter(0) := initCarry(fmt.mBits + 1, 0)
+```
+
+接下来，就是根据 carry-save form 的 S 和 C 的最高四位之和，来判断商是多少，根据商是 -1、0 还是 1，分别用三个 CSA 算出三种情况下新的余数，最后 Mux 选出下一轮的余数，并记录下这一位的商是多少：用 posDigit 记录哪些位的商是 1，negDigit 记录哪些位的商是 -1，二者都没有记录的位的商就是 0。
+
+```scala
+      // One independent Bool per quotient digit.  posDigit(0) is the
+      // peeled integer digit q0 = +1; the loop fills the fractional
+      // digits.  Cat(posDigit) assembles the sign-digit bit masks.
+      val posDigit = Wire(Vec(fmt.mBits + 3, Bool()))
+      val negDigit = Wire(Vec(fmt.mBits + 3, Bool()))
+      posDigit(0) := true.B
+      negDigit(0) := false.B
+
+      for (i <- 0 until (fmt.mBits + 2)) {
+        // Operands to the update CSA: 2*sum + 4*carry - qB.
+        val sumShift =
+          Cat(sumIter(i)(fmt.mBits + 1, 0), 0.U(1.W))
+        val carryShift =
+          Cat(carryIter(i)(fmt.mBits, 0), 0.U(2.W))
+        // Raw 4-bit slices for the high-bit estimate.
+        val sumTop =
+          sumIter(i)(fmt.mBits + 2, fmt.mBits - 1)
+        val carryTop =
+          carryIter(i)(fmt.mBits + 1, fmt.mBits - 2)
+        // Low 4 bits of the two floor values.  Their sum modulo 16 is
+        // the signed 4-bit TS described above.
+        val estimate = (sumTop +& carryTop)(3, 0).asSInt
+        // Precompute all three CSA candidates in parallel with digit
+        // selection.  For q = +1, add 1 to the shifted sum and use ~B,
+        // since (2 * sum + 1) + 4 * carry + ~B = 2R - B.
+        val sumShiftPlusOne =
+          Cat(sumIter(i)(fmt.mBits + 1, 0), 1.U(1.W))
+        val (sumPos, carryPos) = csa(sumShiftPlusOne, carryShift, negBUInt)
+        val (sumNeg, carryNeg) = csa(sumShift, carryShift, bUInt)
+        val (sumZero, carryZero) =
+          csa(sumShift, carryShift, 0.U((fmt.mBits + 3).W))
+        val digitPositive = estimate >= 0.S
+        val digitNegative = estimate < -1.S
+        when(digitPositive) {
+          // q = +1
+          sumIter(i + 1) := sumPos
+          carryIter(i + 1) := carryPos(fmt.mBits + 1, 0)
+        }.elsewhen(digitNegative) {
+          // q = -1
+          sumIter(i + 1) := sumNeg
+          carryIter(i + 1) := carryNeg(fmt.mBits + 1, 0)
+        }.otherwise {
+          // q = 0
+          sumIter(i + 1) := sumZero
+          carryIter(i + 1) := carryZero(fmt.mBits + 1, 0)
+        }
+        posDigit(i + 1) := digitPositive
+        negDigit(i + 1) := digitNegative
+      }
+```
+
+最后，还得用一个 CPA 把余数从 carry-save form 恢复回精确值：
+
+```scala
+      // Final residual R = sum + 2*carry, kept modulo the signed
+      // mBits + 2-bit residual width.
+      val finalS =
+        (sumIter(fmt.mBits + 2)(fmt.mBits + 1, 0) +
+          Cat(
+            carryIter(fmt.mBits + 2)(fmt.mBits, 0),
+            0.U(1.W)
+          )).asSInt
+```
+
+根据 posDigit/negDigit 和余数精确值的符号，计算出实际的商：
+
+```scala
+      val rNegative = finalS(fmt.mBits + 1)
+      // resMan = posDigits - negDigits - (rNegative ? 1 : 0), computed as a
+      // single N-bit addition using the carry-in:
+      //   pos + ~neg + (rNegative ? 0 : 1)
+      // posBits/negBits are the per-digit Bool arrays concatenated in
+      // most-significant-first order.
+      val posBits = Cat(posDigit)
+      val negBits = Cat(negDigit)
+      val resSum =
+        posBits + (~negBits) +
+          (!rNegative).asUInt
+      val resMan = resSum(fmt.mBits + 2, 0)
+```
+
+再根据余数的大小来计算 sticky bit：
+
+```scala
+      // Corrected residual is zero iff finalS is 0 or -B; precompute -B in
+      // the same mBits + 2 residual width and compare, avoiding a second
+      // full adder after the final CPA.
+      val bSmall = bUInt(fmt.mBits + 1, 0)
+      val negBSmall = (0.U((fmt.mBits + 2).W) - bSmall).asSInt
+      val remainderNonZero = finalS =/= 0.S && finalS =/= negBSmall
+```
+
 ## 从纯组合逻辑到多周期
 
 但是，如果你去观察商用 CPU 的浮点除法指令，你会发现它们通常是用多周期而非流水线实现的，这是有原因的。
