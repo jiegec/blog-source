@@ -977,9 +977,9 @@ $$
 
 | Version               | FP32 Division                           | FP64 Division                           |
 |-----------------------|-----------------------------------------|-----------------------------------------|
-| hardfloat small 1-bit | 1(Special)/25(manA>=manB)/26(manA<manB) | 1(Special)/54(manA>=manB)/55(manA<manB) |
-| hardfloat small 2-bit | 1(Special)/14(non-special)              | 1(Special)/28(non-special)              |
-| hardfloat F64         | N/A                                     | 1(Special)/18(non-special)              |
+| hardfloat small 1-bit | 1(special)/25(manA>=manB)/26(manA<manB) | 1(special)/54(manA>=manB)/55(manA<manB) |
+| hardfloat small 2-bit | 1(special)/14(non-special)              | 1(special)/28(non-special)              |
+| hardfloat F64         | N/A                                     | 1(special)/18(non-special)              |
 | fudian                | 3-11                                    | 3-18                                    |
 
 ## 参考
