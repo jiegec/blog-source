@@ -10,6 +10,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.patches import Rectangle
 
 OUT_DIR = Path(__file__).resolve().parent
 
@@ -17,12 +18,21 @@ BLUE = "#1f77b4"
 ORANGE = "#d95f02"
 GREEN = "#2ca02c"
 B = 1.0
+RADIX4_COLORS = {
+    -3: "#08306b",
+    -2: "#2171b5",
+    -1: "#4292c6",
+    0: GREEN,
+    1: "#fd8d3c",
+    2: "#d94801",
+    3: "#a63603",
+}
 
 
-def setup_axes(ax):
+def setup_axes(ax, x_label=r"$2s_j$"):
     ax.axhline(0, color="0.45", linewidth=0.9, zorder=0)
     ax.axvline(0, color="0.45", linewidth=0.9, zorder=0)
-    ax.set_xlabel(r"$2s_j$")
+    ax.set_xlabel(x_label)
     ax.set_ylabel(r"$s_{j+1}$")
     ax.grid(color="0.88", linewidth=0.7, linestyle="--", zorder=0)
     ax.set_axisbelow(True)
@@ -204,8 +214,216 @@ def draw_srt(show_threshold=True,
     plt.close(fig)
 
 
+def draw_srt_radix4(max_digit,
+                    filename="write-a-fpu-fdiv-robertson-srt-radix4.png"):
+    """Draw the valid residual ranges for radix-4 SRT division.
+
+    This only shows which quotient digits keep the next residual in range;
+    it intentionally leaves out the quotient-digit selection rule.
+    """
+    radix = 4
+    # The convergence bound is aB / (r - 1) for digits in [-a, a].
+    bound = max_digit * B / (radix - 1)
+    x_limit = radix * bound
+    digits = list(range(-max_digit, max_digit + 1))
+
+    fig, ax = plt.subplots(figsize=(9.0, 4.6), dpi=180, layout="constrained")
+    setup_axes(ax, x_label=r"$4s_j$")
+
+    # Shade the ranges in which two adjacent quotient digits are both valid.
+    for i, q in enumerate(range(-max_digit, max_digit)):
+        overlap_lo = (q + 1) * B - bound
+        overlap_hi = q * B + bound
+        ax.axvspan(
+            overlap_lo,
+            overlap_hi,
+            color="0.82",
+            alpha=0.6,
+            zorder=0,
+            label="overlap" if i == 0 else None,
+        )
+
+    for q in digits:
+        lo = max(-x_limit, q * B - bound)
+        hi = min(x_limit, q * B + bound)
+        color = RADIX4_COLORS[q]
+        sign = f"{q:+d}" if q else "0"
+        ax.plot(
+            [lo, hi],
+            [lo - q * B, hi - q * B],
+            color=color,
+            linewidth=2.5,
+            label=rf"$q_i={sign}$",
+        )
+        # Valid residual ranges are left-closed and right-open.
+        ax.plot([lo], [lo - q * B], marker="o", markersize=6, color=color)
+        ax.plot(
+            [hi],
+            [hi - q * B],
+            marker="o",
+            markersize=6,
+            markerfacecolor="white",
+            markeredgecolor=color,
+            markeredgewidth=1.5,
+        )
+
+    margin = 0.07 * B
+    ax.set_xlim(-x_limit - margin, x_limit + margin)
+    ax.set_ylim(-bound - margin, bound + margin)
+    if max_digit == 2:
+        xticks = [
+            -8 / 3, -5 / 3, -4 / 3, -2 / 3, -1 / 3, 0,
+            1 / 3, 2 / 3, 4 / 3, 5 / 3, 8 / 3,
+        ]
+        xticklabels = [
+            r"$-\frac{8B}{3}$", r"$-\frac{5B}{3}$", r"$-\frac{4B}{3}$",
+            r"$-\frac{2B}{3}$", r"$-\frac{B}{3}$", r"$0$",
+            r"$\frac{B}{3}$", r"$\frac{2B}{3}$", r"$\frac{4B}{3}$",
+            r"$\frac{5B}{3}$", r"$\frac{8B}{3}$",
+        ]
+        yticks = [-2 / 3, 0, 2 / 3]
+        yticklabels = [r"$-\frac{2B}{3}$", r"$0$", r"$\frac{2B}{3}$"]
+    else:
+        xticks = list(range(-4, 5))
+        xticklabels = [
+            "$-4B$", "$-3B$", "$-2B$", "$-B$", "$0$",
+            "$B$", "$2B$", "$3B$", "$4B$",
+        ]
+        yticks = [-1, 0, 1]
+        yticklabels = ["$-B$", "$0$", "$B$"]
+
+    ax.set_xticks(xticks)
+    ax.set_xticklabels(xticklabels, fontsize=8.5)
+    ax.set_yticks(yticks)
+    ax.set_yticklabels(yticklabels)
+    digit_list = ",".join(str(q) for q in digits)
+    ax.set_title(
+        r"Radix-4 SRT division: " + rf"$q_i\in\{{{digit_list}\}}$",
+        fontsize=12,
+    )
+    fig.legend(
+        loc="outside lower center",
+        ncol=len(digits) + 1,
+        fontsize=9,
+        frameon=True,
+        handlelength=1.8,
+        columnspacing=0.9,
+    )
+
+    fig.savefig(OUT_DIR / filename)
+    plt.close(fig)
+
+
+def draw_srt_radix4_overlay(
+    filename="write-a-fpu-fdiv-robertson-srt-radix4-q2-overlay.png",
+):
+    """Overlay the five-digit radix-4 SRT choices on the full seven-digit set."""
+    full_bound = B
+    full_limit = 4 * B
+    subset_bound = 2 * B / 3
+    subset_limit = 4 * subset_bound
+    subset_digits = list(range(-2, 3))
+
+    fig, ax = plt.subplots(figsize=(9.0, 4.6), dpi=180, layout="constrained")
+    setup_axes(ax, x_label=r"$4s_j$")
+
+    # Full {-3, ..., 3} set, kept in the background for comparison.
+    for q in range(-3, 4):
+        lo = max(-full_limit, q * B - full_bound)
+        hi = min(full_limit, q * B + full_bound)
+        ax.plot(
+            [lo, hi],
+            [lo - q * B, hi - q * B],
+            color="0.78",
+            linewidth=2.1,
+            zorder=1,
+            label=r"full set: $\{-3,\ldots,3\}$" if q == -3 else None,
+        )
+
+    # The smaller subset must stay inside this reduced residual range.
+    ax.add_patch(
+        Rectangle(
+            (-subset_limit, -subset_bound),
+            2 * subset_limit,
+            2 * subset_bound,
+            facecolor="#fee8a8",
+            edgecolor="0.35",
+            linestyle="--",
+            linewidth=1.2,
+            alpha=0.55,
+            zorder=0.5,
+            label=r"range for subset",
+        )
+    )
+
+    # Overlay the {-2, ..., 2} subset.
+    for q in subset_digits:
+        lo = max(-subset_limit, q * B - subset_bound)
+        hi = min(subset_limit, q * B + subset_bound)
+        color = RADIX4_COLORS[q]
+        sign = f"{q:+d}" if q else "0"
+        ax.plot(
+            [lo, hi],
+            [lo - q * B, hi - q * B],
+            color=color,
+            linewidth=2.6,
+            zorder=3,
+            label=rf"$q_i={sign}$",
+        )
+        ax.plot(
+            [lo],
+            [lo - q * B],
+            marker="o",
+            markersize=6,
+            color=color,
+            zorder=4,
+        )
+        ax.plot(
+            [hi],
+            [hi - q * B],
+            marker="o",
+            markersize=6,
+            markerfacecolor="white",
+            markeredgecolor=color,
+            markeredgewidth=1.5,
+            zorder=4,
+        )
+
+    margin = 0.07 * B
+    ax.set_xlim(-full_limit - margin, full_limit + margin)
+    ax.set_ylim(-full_bound - margin, full_bound + margin)
+    ax.set_xticks(list(range(-4, 5)))
+    ax.set_xticklabels([
+        "$-4B$", "$-3B$", "$-2B$", "$-B$", "$0$",
+        "$B$", "$2B$", "$3B$", "$4B$",
+    ])
+    ax.set_yticks([-1, -2 / 3, 0, 2 / 3, 1])
+    ax.set_yticklabels([
+        "$-B$", r"$-\frac{2B}{3}$", "$0$", r"$\frac{2B}{3}$", "$B$",
+    ])
+    ax.set_title(
+        r"Radix-4 SRT division: subset $q_i\in\{-2,\ldots,2\}$ over full set",
+        fontsize=12,
+    )
+    fig.legend(
+        loc="outside lower center",
+        ncol=len(subset_digits) + 2,
+        fontsize=9,
+        frameon=True,
+        handlelength=1.8,
+        columnspacing=0.9,
+    )
+
+    fig.savefig(OUT_DIR / filename)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     draw_restoring()
     draw_non_restoring()
     draw_srt()
     draw_srt(False, "write-a-fpu-fdiv-robertson-srt-overlap.png")
+    draw_srt_radix4(
+        3, "write-a-fpu-fdiv-robertson-srt-radix4-q3.png"
+    )
+    draw_srt_radix4_overlay()
