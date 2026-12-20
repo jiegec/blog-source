@@ -1307,7 +1307,7 @@ class FDivMultiCycleIO(val fmt: FloatFmt) extends Bundle {
 | our multicycle v1     | radix-2  | 26                                      | 55                                      |
 | our multicycle v2     | radix-4  | 14                                      | 28                                      |
 
-不过，如果每周期做三个 radix-2 SRT 除法，就达不到 2 GHz 的频率目标了：FP64 的延迟会增加到 0.53 ns。周期数倒是能分别降到 10（FP32）和 19（FP64），低于第二版的 14 和 28。可见，想进一步提高 radix，还需要继续优化时序。
+不过，如果每周期做三个 radix-2 SRT 除法，就达不到 2 GHz 的频率目标了：FP64 的延迟会增加到 0.53 ns。周期数倒是能分别降到 10（FP32）和 19（FP64），低于第二版的 14 和 28。可见，想进一步提高 radix，还需要继续优化时序。如果能优化到 radix-16，那么周期数就能进一步降到 8（FP32）和 15（FP64）。
 
 ## 参考
 
