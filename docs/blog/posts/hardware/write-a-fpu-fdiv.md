@@ -1131,7 +1131,7 @@ $$
 
 再看我们的实现：第七版的 FP32 延迟是 4.09 ns，FP64 延迟是 8.27 ns，主要瓶颈是多轮商的计算。其中 FP32 计算了 25 轮，FP64 计算了 54 轮。先不考虑其他部分的逻辑，粗略平均下来，每一轮大约是 0.16 ns。如果改成多周期、每周期只做一轮 radix-2 的 SRT 除法，时序余量应该会比较充裕；这样每周期还可以做更大 radix 的除法，比如 radix-4 甚至 radix-16，从而减少周期数。
 
-第八版把第七版从组合逻辑改成状态机，从而变成多周期的计算。首先是 I/O 上，采用 Decoupled（ready-valid）握手来作为输入信号，Valid 做完输出信号（没有反压）：
+多周期第一版把第七版从组合逻辑改成状态机，从而变成多周期的计算。首先是 I/O 上，采用 Decoupled（ready-valid）握手来作为输入信号，Valid 做完输出信号（没有反压）：
 
 ```scala
 class FDivMultiCycleReq(val fmt: FloatFmt) extends Bundle {
