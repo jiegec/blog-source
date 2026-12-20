@@ -324,8 +324,16 @@ def draw_srt_radix4_overlay(
     subset_limit = 4 * subset_bound
     subset_digits = list(range(-2, 3))
 
-    fig, ax = plt.subplots(figsize=(9.0, 4.6), dpi=180, layout="constrained")
-    setup_axes(ax, x_label=r"$4s_j$")
+    fig, (ax, interval_ax) = plt.subplots(
+        2,
+        1,
+        figsize=(9.0, 5.8),
+        dpi=180,
+        layout="constrained",
+        sharex=True,
+        gridspec_kw={"height_ratios": [4.0, 1.15]},
+    )
+    setup_axes(ax, x_label="")
 
     # Full {-3, ..., 3} set, kept in the background for comparison.
     for q in range(-3, 4):
@@ -352,7 +360,7 @@ def draw_srt_radix4_overlay(
             linewidth=1.2,
             alpha=0.55,
             zorder=0.5,
-            label=r"range for subset",
+            label="narrowed range",
         )
     )
 
@@ -392,19 +400,80 @@ def draw_srt_radix4_overlay(
     margin = 0.07 * B
     ax.set_xlim(-full_limit - margin, full_limit + margin)
     ax.set_ylim(-full_bound - margin, full_bound + margin)
-    ax.set_xticks(list(range(-4, 5)))
-    ax.set_xticklabels([
-        "$-4B$", "$-3B$", "$-2B$", "$-B$", "$0$",
-        "$B$", "$2B$", "$3B$", "$4B$",
-    ])
     ax.set_yticks([-1, -2 / 3, 0, 2 / 3, 1])
     ax.set_yticklabels([
         "$-B$", r"$-\frac{2B}{3}$", "$0$", r"$\frac{2B}{3}$", "$B$",
     ])
+    ax.tick_params(labelbottom=False)
     ax.set_title(
         r"Radix-4 SRT division: subset $q_i\in\{-2,\ldots,2\}$ over full set",
         fontsize=12,
     )
+
+    # Show each subset digit's allowed interval of 4s_j below the main plot.
+    for y, q in zip(range(len(subset_digits) - 1, -1, -1), subset_digits):
+        lo = q * B - subset_bound
+        hi = q * B + subset_bound
+        color = RADIX4_COLORS[q]
+        interval_ax.barh(
+            y,
+            hi - lo,
+            left=lo,
+            height=0.52,
+            color=color,
+            alpha=0.9,
+            zorder=2,
+        )
+        interval_ax.plot(
+            [lo],
+            [y],
+            marker="o",
+            markersize=5,
+            color=color,
+            zorder=3,
+        )
+        interval_ax.plot(
+            [hi],
+            [y],
+            marker="o",
+            markersize=5,
+            markerfacecolor="white",
+            markeredgecolor=color,
+            markeredgewidth=1.2,
+            zorder=3,
+        )
+
+    interval_ax.set_ylim(-0.55, len(subset_digits) - 0.45)
+    interval_ax.set_yticks(list(range(len(subset_digits) - 1, -1, -1)))
+    interval_ax.set_yticklabels([
+        rf"$q_i={q:+d}$" if q else r"$q_i=0$" for q in subset_digits
+    ])
+    xticks = [
+        -8 / 3, -5 / 3, -4 / 3, -2 / 3, -1 / 3, 0,
+        1 / 3, 2 / 3, 4 / 3, 5 / 3, 8 / 3,
+    ]
+    interval_ax.set_xticks(xticks)
+    interval_ax.set_xticklabels([
+        r"$-\frac{8B}{3}$", r"$-\frac{5B}{3}$", r"$-\frac{4B}{3}$",
+        r"$-\frac{2B}{3}$", r"$-\frac{B}{3}$", r"$0$",
+        r"$\frac{B}{3}$", r"$\frac{2B}{3}$", r"$\frac{4B}{3}$",
+        r"$\frac{5B}{3}$", r"$\frac{8B}{3}$",
+    ], fontsize=8.5)
+    interval_ax.set_xlabel(r"$4s_j$")
+    interval_ax.set_title(
+        r"Allowed $4s_j$ ranges for $s_{j+1}\in[-2B/3,2B/3)$",
+        fontsize=10,
+        loc="left",
+        pad=3,
+    )
+    interval_ax.grid(
+        axis="x", color="0.88", linewidth=0.7, linestyle="--", zorder=0
+    )
+    interval_ax.set_axisbelow(True)
+    interval_ax.spines["top"].set_visible(False)
+    interval_ax.spines["right"].set_visible(False)
+    interval_ax.spines["left"].set_visible(False)
+    interval_ax.tick_params(axis="y", length=0)
     fig.legend(
         loc="outside lower center",
         ncol=len(subset_digits) + 2,
