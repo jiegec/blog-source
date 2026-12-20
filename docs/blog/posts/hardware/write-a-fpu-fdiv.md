@@ -1110,9 +1110,9 @@ $$
     - DivSqrtRecF64_mulAddZ31：用牛顿迭代法求商，只支持 FP64
 - [fudian](https://github.com/OpenXiangShan/fudian) 则是 radix-4 的 SRT 除法，每周期执行两轮 radix-4 迭代，相当于 radix-16（4 bit/cycle）
 - [cvfpu](https://github.com/openhwfoundation/cvfpu) 提供两种浮点除法单元：
-    - fpnew_divsqrt_th_64_multi: 来自 T-Head OpenC910，一个支持多格式的除法单元实现，实现 radix-16 的 SRT 除法，而不是两轮 radix-4 SRT 级联
-    - fpnew_divsqrt_th_32: 来自 T-Head OpenE906，只支持 FP32，实现 radix-4 的 SRT 除法
-    - 曾经 cvfpu 还有它自己的 divsqrt 实现，但已经被 T-Head 的两种实现[替代](https://github.com/openhwfoundation/cvfpu/commit/81c4cf05ccc68cc57bedc84f17ed85d37dceac9f)
+    - fpnew_divsqrt_th_64_multi：来自 T-Head OpenC910，支持多种格式，使用 radix-16 的 SRT 除法，而不是两轮 radix-4 SRT 级联
+    - fpnew_divsqrt_th_32：来自 T-Head OpenE906，只支持 FP32，使用 radix-4 的 SRT 除法
+    - cvfpu 曾经还有自己的 divsqrt 实现，但已经被 T-Head 的两种实现[替代](https://github.com/openhwfoundation/cvfpu/commit/81c4cf05ccc68cc57bedc84f17ed85d37dceac9f)
 
 因此，它们完成一次除法的延迟（周期数）也不同：
 
@@ -1127,7 +1127,7 @@ $$
 
 这里的延迟定义为：若浮点除法单元在周期 i 握手并接收一个请求，则在周期 i+lat 时输出合法数据，包括商和 exception flags。fudian 的实现会提前一个周期给出 valid 信号；但为了统一口径，这里以数据 valid 的那个周期计算延迟。
 
-分析这些延迟，对于恢复余数或者 SRT 除法，基本的结构就是一个固定的延迟加上一个根据 mBits 和 radix 计算出来的周期数，然后可能实现了不同情况下的提前结束（特殊值、检测到余数为零），有一些情况可能还会带来额外的周期（subnormal）。其中 radix-4 相比 radix-2 优化还是很明显的，但是因为 mBits 就那么大，固定延迟也不是小数字，所以 radix-16 相比 radix-4 的改进已经比较小了，如果再进一步到更大的 radix，比如 radix-32，可能也就只多省下几个周期。
+分析这些延迟可以看出，恢复余数或者 SRT 除法的延迟，大体由固定的周期开销和根据 mBits、radix 算出的迭代周期数组成。此外还可能针对不同情况提前结束（特殊值、检测到余数为零），某些情况下也会额外多花几个周期（subnormal）。其中，radix-4 相比 radix-2 的提升很明显；但 mBits 就那么大，固定开销也不小，所以 radix-16 相比 radix-4 的改进已经比较有限。继续增大 radix，比如到 radix-32，可能也就只多省下几个周期。
 
 再看我们的实现：第七版的 FP32 延迟是 4.09 ns，FP64 延迟是 8.27 ns，主要瓶颈是多轮商的计算。其中 FP32 计算了 25 轮，FP64 计算了 54 轮。先不考虑其他部分的逻辑，粗略平均下来，每一轮大约是 0.16 ns。如果改成多周期、每周期只做一轮 radix-2 的 SRT 除法，时序余量应该会比较充裕；这样每周期还可以做更大 radix 的除法，比如 radix-4 甚至 radix-16，从而减少周期数。
 
