@@ -1122,10 +1122,12 @@ $$
 | hardfloat small 2-bit | radix-4  | 1(special)/14(non-special)              | 1(special)/28(non-special)              |
 | hardfloat F64         | N/A      | N/A                                     | 1(special)/18(non-special)              |
 | fudian                | radix-16 | 3-11                                    | 3-18                                    |
-| fpnew th 64 multi     | radix-16 | 6-12                                    | 6-19                                    |
-| fpnew th 32           | radix-4  | 1-17                                    | N/A                                     |
+| fpnew th 64 multi     | radix-16 | 6/7/12                                  | 6/7/19                                  |
+| fpnew th 32           | radix-4  | 1/3/4/15/17                             | N/A                                     |
 
 这里的延迟定义为：若浮点除法单元在周期 i 握手并接收一个请求，则在周期 i+lat 时输出合法数据，包括商和 exception flags。fudian 的实现会提前一个周期给出 valid 信号；但为了统一口径，这里以数据 valid 的那个周期计算延迟。
+
+分析这些延迟，对于恢复余数或者 SRT 除法，基本的结构就是一个固定的延迟加上一个根据 mBits 和 radix 计算出来的周期数，然后可能实现了不同情况下的提前结束（特殊值、检测到余数为零），有一些情况可能还会带来额外的周期（subnormal）。
 
 再看我们的实现：第七版的 FP32 延迟是 4.09 ns，FP64 延迟是 8.27 ns，主要瓶颈是多轮商的计算。其中 FP32 计算了 25 轮，FP64 计算了 54 轮。先不考虑其他部分的逻辑，粗略平均下来，每一轮大约是 0.16 ns。如果改成多周期、每周期只做一轮 radix-2 的 SRT 除法，时序余量应该会比较充裕；这样每周期还可以做更大 radix 的除法，比如 radix-4 甚至 radix-16，从而减少周期数。
 
@@ -1186,8 +1188,8 @@ class FDivMultiCycleIO(val fmt: FloatFmt) extends Bundle {
 | hardfloat small 2-bit | radix-4  | 1(special)/14(non-special)              | 1(special)/28(non-special)              |
 | hardfloat F64         | N/A      | N/A                                     | 1(special)/18(non-special)              |
 | fudian                | radix-16 | 3-11                                    | 3-18                                    |
-| fpnew th 64 multi     | radix-16 | 6-12                                    | 6-19                                    |
-| fpnew th 32           | radix-4  | 1-17                                    | N/A                                     |
+| fpnew th 64 multi     | radix-16 | 6/7/12                                  | 6/7/19                                  |
+| fpnew th 32           | radix-4  | 1/3/4/15/17                             | N/A                                     |
 | our multicycle v1     | radix-2  | 26                                      | 55                                      |
 
 ## 多周期第二版：每周期做两个 radix-2 SRT 除法
@@ -1300,8 +1302,8 @@ class FDivMultiCycleIO(val fmt: FloatFmt) extends Bundle {
 | hardfloat small 2-bit | radix-4  | 1(special)/14(non-special)              | 1(special)/28(non-special)              |
 | hardfloat F64         | N/A      | N/A                                     | 1(special)/18(non-special)              |
 | fudian                | radix-16 | 3-11                                    | 3-18                                    |
-| fpnew th 64 multi     | radix-16 | 6-12                                    | 6-19                                    |
-| fpnew th 32           | radix-4  | 1-17                                    | N/A                                     |
+| fpnew th 64 multi     | radix-16 | 6/7/12                                  | 6/7/19                                  |
+| fpnew th 32           | radix-4  | 1/3/4/15/17                             | N/A                                     |
 | our multicycle v1     | radix-2  | 26                                      | 55                                      |
 | our multicycle v2     | radix-4  | 14                                      | 28                                      |
 
