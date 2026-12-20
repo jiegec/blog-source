@@ -1345,6 +1345,12 @@ $$
 
 能不能再缩小商位集合？如果取 $\{-1, 0, 1\}$ 这一组，最大的商位只有 $1$，同样的推导会给出 $4M-B\le M$，也就是 $M\le B/3$。此时余数只能落在 $[-B/3,B/3)$ 内，连 $[0,B)$ 范围内的余数都无法全部容纳，因此同样不可行。所以 radix-4 的商位通常只有上面两组选择。
 
+接下来，推导一下，如何根据余数的高位来判断商。首先，还是更大的这一组商：$\{-3, -2, -1, 0, 1, 2, 3\}$，和 radix-2 不同的是，这时候的高位判断，还需要考虑到 B 的实际值。为了方便理解，首先换一种方式来理解，radix-2 SRT 里，为什么可以只用余数不精确（具体地，是忽略了来自更低位的进位）的最高 4 位来估计商：
+
+TODO
+
+这里横轴是 B 的取值，纵轴是余数不精确的最高 4 位的求和。由于纵轴的不精确，实际值可能比估计值大，但大的范围不会超过 $2^{mBits+1}$，正好就是纵轴上的一个单位距离。在这样的图中，可以看到，无论 B 怎么设置，即使考虑了这一个单位距离的误差，也总是在正确的商的范围里。
+
 ## 参考
 
 最后给出一些文档，供实现时参考：
@@ -1352,6 +1358,7 @@ $$
 - [Handbook of Floating-Point Arithmetic](https://link.springer.com/book/10.1007/978-3-319-76526-6)
 - [fudian](https://github.com/OpenXiangShan/fudian)
 - [IEEE 754-2019](https://ieeexplore.ieee.org/document/8766229)
+- [Computer Arithmetic: Algorithms and Hardware Designs presentation](https://web.ece.ucsb.edu/~parhami/pres_folder/f31-book-arith-pres-pt4.pdf)
 
 这里用到的一些实现和优化，参考了 Handbook of Floating-Point Arithmetic 和 fudian 的实现。
 
