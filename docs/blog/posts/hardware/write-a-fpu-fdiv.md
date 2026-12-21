@@ -1691,6 +1691,7 @@ radix-4 的商位选择依赖于 $B$ 所在的区间。一种做法是提前根�
 - [fudian](https://github.com/OpenXiangShan/fudian)
 - [IEEE 754-2019](https://ieeexplore.ieee.org/document/8766229)
 - [Computer Arithmetic: Algorithms and Hardware Designs presentation](https://web.ece.ucsb.edu/~parhami/pres_folder/f31-book-arith-pres-pt4.pdf)
+- [SRT Division Architectures and Implementations](https://ieeexplore.ieee.org/document/614875/)
 
 这里用到的一些实现和优化，参考了 Handbook of Floating-Point Arithmetic 和 fudian 的实现。
 
