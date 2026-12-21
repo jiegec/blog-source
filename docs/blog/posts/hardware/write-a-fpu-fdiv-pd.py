@@ -86,7 +86,7 @@ def draw_radix2_z_ranges():
         if value == 0:
             value_label = "$0$"
         else:
-            value_label = rf"${value}\times{w}$"
+            value_label = rf"${value}\times W$"
         if value == -1:
             digit = "$0$"
         elif value < 0:
@@ -274,7 +274,6 @@ def draw_radix4_z_ranges():
     for value in hat_values:
         k = int(round(value * 2))
         choice = choices[k]
-        coeff = str(int(value)) if k % 2 == 0 else f"{value:.1f}"
         if "/" in choice:
             choice_tex = f"${choice}$"
         elif choice == "0":
@@ -282,7 +281,7 @@ def draw_radix4_z_ranges():
         else:
             choice_tex = f"${choice}$"
         hat_labels_right.append(
-            rf"${coeff}\times{w}$ $\to$ {choice_tex}"
+            rf"${k}\times W$ $\to$ {choice_tex}"
         )
     ax_hat.set_yticks(hat_values)
     ax_hat.set_yticklabels(hat_labels_right, fontsize=7.2)
