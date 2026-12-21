@@ -1359,17 +1359,17 @@ $$
 
 左图沿用 radix-2 的画法，标出每个 $z$ 区间有哪些商位合法；右图给出根据 $\hat z$ 选择商位时的阈值。由于斜率增大，单纯靠 $\hat z$ 的范围无法完全确定商，还需要结合 B 的取值范围来确定：
 
-- 当 $B\le\frac32W$ 且 $3W\le\hat z<4B$ 时，选 $q_i=3$；
-- 当 $B>\frac32W$ 且 $4W\le\hat z<4B$ 时，选 $q_i=3$；
-- 当 $B\le\frac32W$ 且 $2W\le\hat z<3W$ 时，选 $q_i=2$；
-- 当 $B>\frac32W$ 且 $2W\le\hat z<4W$ 时，选 $q_i=2$；
-- 当 $W\le\hat z<2W$ 时，选 $q_i=1$；
-- 当 $-W\le\hat z<W$ 时，选 $q_i=0$；
-- 当 $-3W<\hat z\le-2W$ 时，选 $q_i=-1$；
-- 当 $B\le\frac32W$ 且 $-4W<\hat z\le-3W$ 时，选 $q_i=-2$；
-- 当 $B>\frac32W$ 且 $-5W<\hat z\le-3W$ 时，选 $q_i=-2$；
-- 当 $B\le\frac32W$ 且 $-4B-W\le\hat z\le-4W$ 时，选 $q_i=-3$；
-- 当 $B>\frac32W$ 且 $-4B-W\le\hat z\le-5W$ 时，选 $q_i=-3$。
+- 当 $B\le\frac32W$ 且 $\hat z\ge3W$ 时，选 $q_i=3$；
+- 当 $B>\frac32W$ 且 $\hat z\ge4W$ 时，选 $q_i=3$；
+- 当 $B\le\frac32W$ 且 $\hat z=2W$ 时，选 $q_i=2$；
+- 当 $B>\frac32W$ 且 $2W\le\hat z\le3W$ 时，选 $q_i=2$；
+- 当 $\hat z=W$ 时，选 $q_i=1$；
+- 当 $-W\le\hat z\le0$ 时，选 $q_i=0$；
+- 当 $\hat z=-2W$ 时，选 $q_i=-1$；
+- 当 $B\le\frac32W$ 且 $\hat z=-3W$ 时，选 $q_i=-2$；
+- 当 $B>\frac32W$ 且 $-4W\le\hat z\le-3W$ 时，选 $q_i=-2$；
+- 当 $B\le\frac32W$ 且 $\hat z\le-4W$ 时，选 $q_i=-3$；
+- 当 $B>\frac32W$ 且 $\hat z\le-5W$ 时，选 $q_i=-3$。
 
 ## 参考
 

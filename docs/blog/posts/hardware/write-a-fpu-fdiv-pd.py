@@ -158,28 +158,30 @@ def draw_radix4_z_ranges():
         )
     ones = np.ones_like(b)
     all_b = np.ones_like(b, dtype=bool)
-    band(all_b, lambda x: -ones, lambda x: ones, "#ffffbf")           # 0
+    # Draw in increasing digit order: at a shared threshold the left-closed
+    # interval belongs to the larger digit.
+    band(left, lambda x: -4 * x - 2, lambda x: -3 * ones, "#4575b4")    # -3
+    band(right, lambda x: -4 * x - 2, lambda x: -4 * ones, "#4575b4")   # -3
+    band(left, lambda x: -3 * ones, lambda x: -2 * ones, "#74add1")     # -2
+    band(right, lambda x: -4 * ones, lambda x: -2 * ones, "#74add1")    # -2
+    band(all_b, lambda x: -2 * ones, lambda x: -1 * ones, "#abd9e9")    # -1
+    band(all_b, lambda x: -ones, lambda x: ones, "#ffffbf")             # 0
     band(all_b, lambda x: ones, lambda x: 2 * ones, "#fdae61")          # +1
     band(left, lambda x: 2 * ones, lambda x: 3 * ones, "#f46d43")       # +2
     band(right, lambda x: 2 * ones, lambda x: 4 * ones, "#f46d43")      # +2
     band(left, lambda x: 3 * ones, lambda x: 4 * x, "#d73027")          # +3
     band(right, lambda x: 4 * ones, lambda x: 4 * x, "#d73027")         # +3
-    band(all_b, lambda x: -3 * ones, lambda x: -2 * ones, "#abd9e9")    # -1
-    band(left, lambda x: -4 * ones, lambda x: -3 * ones, "#74add1")     # -2
-    band(right, lambda x: -5 * ones, lambda x: -3 * ones, "#74add1")    # -2
-    band(left, lambda x: -4 * x - 1, lambda x: -4 * ones, "#4575b4")    # -3
-    band(right, lambda x: -4 * x - 1, lambda x: -5 * ones, "#4575b4")   # -3
 
     # Integer/threshold boundaries.
-    for y in (1, 2, -1, -2, -3):
+    for y in (1, 2, -1, -2):
         ax_choose.axhline(y, color="0.25", linewidth=1.0, zorder=2)
     ax_choose.plot([1.0, 1.5], [3, 3], color="0.25", linewidth=1.0, zorder=2)
     ax_choose.plot([1.5, 2.0], [4, 4], color="0.25", linewidth=1.0, zorder=2)
     ax_choose.plot([1.5, 1.5], [3, 4], color="0.25", linewidth=1.0, zorder=2)
-    ax_choose.plot([1.0, 1.5], [-4, -4], color="0.25", linewidth=1.0, zorder=2)
-    ax_choose.plot([1.5, 2.0], [-5, -5], color="0.25", linewidth=1.0, zorder=2)
-    ax_choose.plot([1.5, 1.5], [-4, -5], color="0.25", linewidth=1.0, zorder=2)
-    ax_choose.plot(b, -4 * b - 1, color="0.25", linewidth=1.0, zorder=2)
+    ax_choose.plot([1.0, 1.5], [-3, -3], color="0.25", linewidth=1.0, zorder=2)
+    ax_choose.plot([1.5, 2.0], [-4, -4], color="0.25", linewidth=1.0, zorder=2)
+    ax_choose.plot([1.5, 1.5], [-3, -4], color="0.25", linewidth=1.0, zorder=2)
+    ax_choose.plot(b, -4 * b - 2, color="0.25", linewidth=1.0, zorder=2)
     ax_choose.axvline(1.5, color="0.45", linewidth=1.0, linestyle=":", zorder=2)
 
     # Faintly repeat the validity-range boundaries from the left panel.
@@ -190,7 +192,7 @@ def draw_radix4_z_ranges():
 
     labels_left = [
         (3.5, "3"), (2.5, "2"), (1.5, "1"), (0.0, "0"),
-        (-2.5, "-1"), (-3.5, "-2"), (-4.9, "-3"),
+        (-1.5, "-1"), (-2.5, "-2"), (-3.5, "-3"),
     ]
     for y, digit in labels_left:
         ax_choose.text(
@@ -237,9 +239,9 @@ def draw_radix4_z_ranges():
         ax.set_axisbelow(True)
         ax.spines["top"].set_visible(False)
         ax.spines["right"].set_visible(False)
-    ax_valid.set_ylim(-8.15, 8.15)
+    ax_valid.set_ylim(-10.15, 8.15)
     ax_choose.set_ylim(-10.15, 8.15)
-    valid_yticks = list(range(-8, 9))
+    valid_yticks = list(range(-10, 9))
     ax_valid.set_yticks(valid_yticks)
     ax_valid.set_yticklabels([
         r"$0$" if y == 0 else rf"${y}\times{w}$" for y in valid_yticks
@@ -255,16 +257,25 @@ def draw_radix4_z_ranges():
     ax_valid.set_title("Valid quotient digits", fontsize=11.5)
     ax_choose.set_title("Choose logic", fontsize=11.5)
 
-    # Right-hand lookup axis: values of z-hat that have the same choice
-    # for every B.  3W and -4W are skipped because they are ambiguous.
+    # Right-hand lookup axis: every possible z-hat value and its choice.
+    # Values that can select two digits for different B use "+2/+3" form.
     ax_hat = ax_choose.twinx()
-    hat_values = [4, 2, 1, 0, -1, -2, -3, -5]
-    hat_digits = {4: 3, 2: 2, 1: 1, 0: 0, -1: 0, -2: -1, -3: -2, -5: -3}
+    hat_values = list(range(7, -10, -1))
+    hat_digits = {
+        7: "+3", 6: "+3", 5: "+3", 4: "+3", 3: "+2/+3",
+        2: "+2", 1: "+1", 0: "0", -1: "0", -2: "-1", -3: "-2",
+        -4: "-3/-2", -5: "-3", -6: "-3", -7: "-3", -8: "-3", -9: "-3",
+    }
     hat_labels = []
     for value in hat_values:
         value_label = r"$0$" if value == 0 else rf"${value}\times{w}$"
-        digit = hat_digits[value]
-        digit_label = r"$0$" if digit == 0 else rf"${digit:+d}$"
+        digit_label = hat_digits[value]
+        if "/" in digit_label:
+            digit_label = "$" + digit_label.replace("/", "/") + "$"
+        elif digit_label == "0":
+            digit_label = r"$0$"
+        else:
+            digit_label = f"${digit_label}$"
         hat_labels.append(rf"{value_label} $\to$ {digit_label}")
     ax_hat.set_yticks(hat_values)
     ax_hat.set_yticklabels(hat_labels, fontsize=8.5)
