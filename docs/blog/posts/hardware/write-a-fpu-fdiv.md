@@ -984,7 +984,7 @@ $$
       carryIter(0) := initCarry(fmt.mBits + 1, 0)
 ```
 
-接下来，用 $S$ 和 $C$ 的最高 4 位之和估计商位。按商位取 $-1$、$0$ 或 $1$，并行地用三个 CSA 算三种情况下新的余数，再用 MUX 选出下一轮的余数（这样时序比较好，代价是面积比较大，也可以反过来，先求出商，再用商去 MUX 选出 CSA 的输入）。同时记录本轮的商位：`posDigit` 记录商为 $1$ 的位，`negDigit` 记录商为 $-1$ 的位，两者均未记录的位商为 $0$。
+接下来，用 $S$ 和 $C$ 的最高 4 位之和估计商位。按商位取 $-1$、$0$ 或 $1$，并行地用三个 CSA 算三种情况下新的余数，再用 MUX 选出下一轮的余数）。同时记录本轮的商位：`posDigit` 记录商为 $1$ 的位，`negDigit` 记录商为 $-1$ 的位，两者均未记录的位商为 $0$。
 
 ```scala
       // One independent Bool per quotient digit.  posDigit(0) is the
@@ -1090,6 +1090,14 @@ $$
 - 延迟：第六版 10.02 ns，第七版 8.27 ns
 
 这时优势就明显了：FP64 的 CPA 进位链长得多；换成 CSA 并只用高位取商之后，关键路径就短了许多。
+
+这里的 SRT 实现采用多路 CSA 并行：先选出商位，再从多路 CSA 的结果中选出正确的那一路。按论文 [SRT Division Architectures and Implementations](https://ieeexplore.ieee.org/document/614875/) 的分类，这属于 Overlapped remainder formation（重叠余数生成）的方式。图中 QSLC 是商选择逻辑（quotient selection logic），根据余数的高几位选择商位。图片取自论文 Figure 4 的上半部分（下半部分是级联）：
+
+![重叠余数生成的 SRT 除法结构：先由 QSLC 选商，再多路 CSA 并行计算并选择结果](./write-a-fpu-fdiv-srt-overlapped-remainder.png)
+
+这样做时序较好，但代价是面积较大。也可以反过来，先求出商，再用商通过 MUX 选择 CSA 的输入，这样只需要一份 CSA。图片取自论文 Figure 2：
+
+![先求商再选择 CSA 输入的 SRT 除法结构：只需要一份 CSA](./write-a-fpu-fdiv-srt-select-then-csa.png)
 
 ## 多周期第一版：从纯组合逻辑到多周期
 
