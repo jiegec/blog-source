@@ -647,7 +647,7 @@ categories:
 剩下的就是一些特判：
 
 - 0 / 0、infinity / infinity，或出现 sNaN 时，设置 invalid 异常
-- B 是 0 时，设置 divide by zero 异常
+- A 是有限非 0 的数，B 是 0 时，设置 divide by zero 异常
 
 至此，我们就写出了一个符合 IEEE 754 标准的浮点除法单元。
 
@@ -990,7 +990,7 @@ $$
       carryIter(0) := initCarry(fmt.mBits + 1, 0)
 ```
 
-接下来，用 $S$ 和 $C$ 的最高 4 位之和来估计商位。商位取 $-1$、$0$ 或 $1$，就并行地用三个 CSA 算出三种情况下新的余数，再用 MUX 选出下一轮的余数。同时记录本轮的商位：`posDigit` 记录商为 $1$ 的位，`negDigit` 记录商为 $-1$ 的位，两者都未记录的位商为 $0$。
+接下来，用 $S$ 和 $C$（实际是左移一位后的 $C$）的最高 4 位之和来估计商位。商位取 $-1$、$0$ 或 $1$，就并行地用三个 CSA 算出三种情况下新的余数，再用 MUX 选出下一轮的余数。同时记录本轮的商位：`posDigit` 记录商为 $1$ 的位，`negDigit` 记录商为 $-1$ 的位，两者都未记录的位商为 $0$。
 
 ```scala
       // One independent Bool per quotient digit.  posDigit(0) is the
