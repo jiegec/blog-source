@@ -1,7 +1,7 @@
 ---
 layout: post
 date: 2026-12-18
-tags: [fp,fpu,ieee754,fdiv]
+tags: [fp,fpu,ieee754,fdiv,write-a-fpu]
 draft: true
 categories:
     - hardware

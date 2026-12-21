@@ -20,6 +20,10 @@ permalink: /series/
 
 [#write-a-linker](/tags/#tag:write-a-linker)
 
+## 开发一个 FPU
+
+[#write-a-fpu](/tags/#tag:write-a-fpu)
+
 ## 教学系列
 
 [#teaching](/tags/#tag:teaching)
