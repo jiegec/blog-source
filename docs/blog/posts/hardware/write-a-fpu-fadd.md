@@ -1749,5 +1749,5 @@ close path 里只有减法，不可能出现 overflow，所以 overflow 只可�
 - [fudian](https://github.com/OpenXiangShan/fudian)
 - [IEEE 754-2019](https://ieeexplore.ieee.org/document/8766229)
 
-这里用到的一些实现和优化，参考了 Handbook of Floating-Point Arithmetic 和 fudian 的实现。
+这里用到的一些实现和优化，参考了上述文档。
 
