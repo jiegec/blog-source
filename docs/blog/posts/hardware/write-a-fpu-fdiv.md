@@ -1585,6 +1585,8 @@ $$
 | our multicycle v2/v3  | radix-4  | 14                                      | 28                                      |
 | our multicycle v4     | radix-8  | 10                                      | 19                                      |
 
+如果性能想要再进一步，级联两个 radix-4 SRT，FP64 下的延迟就达到了 0.59ns，无法满足 2 GHz 的时序要求，因此必须要寻求新的优化。
+
 ## 参考
 
 最后给出一些文档，供实现时参考：
