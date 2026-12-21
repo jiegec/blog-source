@@ -17,6 +17,12 @@ categories:
 
 这个系列第一篇的目标是：实现一个符合 IEEE 754 标准的浮点乘法单元。
 
+同系列的三篇博客：
+
+- [动手写一个 FPU（1）：浮点乘法单元](./write-a-fpu-fmul.md)
+- [动手写一个 FPU（2）：浮点加法单元](./write-a-fpu-fadd.md)
+- [动手写一个 FPU（3）：浮点除法单元](./write-a-fpu-fdiv.md)
+
 ## IEEE 754
 
 先快速回顾一下 IEEE 754 如何规定浮点格式和运算。这里只讨论二进制浮点，不涉及十进制浮点。浮点数由三个部分组成：sign、exponent 和 mantissa（官方称呼是 significand；这里统一用 mantissa，缩写为 man，以免与 sign 混淆）。常见的几种浮点格式，各字段的位数见下（Sign-Exp-Man，均指字段位数）：
