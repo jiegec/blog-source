@@ -292,6 +292,16 @@ def draw_radix4_z_ranges():
     ax_hat.spines["left"].set_visible(False)
     ax_hat.tick_params(axis="y", length=3, pad=4)
 
+    ax_choose.text(
+        1.03, 7.95,
+        "Boundary convention:\n"
+        "horizontal line $\\rightarrow$ choose the band above\n"
+        "$B=\\frac{5}{2}W$ or $3W$ $\\rightarrow$ choose the right-hand segment",
+        fontsize=8.0, ha="left", va="top", zorder=5,
+        bbox={"facecolor": "white", "edgecolor": "0.6", "alpha": 0.9,
+              "boxstyle": "round,pad=0.35"},
+    )
+
     fig.suptitle(
         r"Radix-4 SRT with 6-bit estimate: $W=\frac{1}{2}\cdot2^{mBits}$",
         fontsize=13,
