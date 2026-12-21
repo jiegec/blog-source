@@ -1408,7 +1408,154 @@ $$
 
 ### 代码实现
 
-因为在 radix-4 下，当 B 在不同的区间范围内的时候，商的选择逻辑不同，一种做法是提前根据 B 计算出阈值，另一种做法是，直接进行查表，也就是把上面的 P-D 图给存下来，根据 B 的 2 位（mBits-1 和 mBits-2 位）和 6 位的 $\hat z / W$，查出它对应的商是 $\{-3, -2, -1, 0, 1, 2, 3\}$ 里的哪一个。当年 Intel Pentium FDIV bug 就是这个 P-D 打表出现了问题，[有一些表项写了错误的值](https://daviddeley.com/pentbug/pentbug3.htm)，不过它用的是 radix-4 的 $\{-2, -1, 0, 1, 2\}$ 这一组商。这里先按第一种做法实现：在第一个状态时，预先根据 B 的取值范围，算好商的各个阈值，保存到寄存器了，之后直接用寄存器的值进行比较。
+因为在 radix-4 下，当 B 在不同的区间范围内的时候，商的选择逻辑不同，一种做法是提前根据 B 计算出阈值，另一种做法是，直接进行查表，也就是把上面的 P-D 图给存下来，根据 B 的 2 位（mBits-1 和 mBits-2 位）和 6 位的 $\hat z / W$，查出它对应的商是 $\{-3, -2, -1, 0, 1, 2, 3\}$ 里的哪一个。当年 Intel Pentium FDIV bug 就是这个 P-D 打表出现了问题，[有一些表项写了错误的值](https://daviddeley.com/pentbug/pentbug3.htm)，不过它用的是 radix-4 的 $\{-2, -1, 0, 1, 2\}$ 这一组商。这里先按第一种做法实现：在第一个状态时，预先根据 B 的取值范围，算好商的各个阈值，保存到寄存器了，之后直接用寄存器的值进行比较：
+
+```scala
+  // Select the P-D threshold set from B's two fractional bits.  The six
+  // thresholds are the h boundaries for choosing a digit >= -2, -1, 0, 1, 2
+  // and 3 respectively.
+  val bTop1 = step1.manBActual(fmt.mBits - 1)
+  val bTop2 = step1.manBActual(fmt.mBits - 2)
+  val thNeg2In = Wire(SInt(6.W))
+  val thNeg1In = Wire(SInt(6.W))
+  val th0In = Wire(SInt(6.W))
+  val th1In = Wire(SInt(6.W))
+  val th2In = Wire(SInt(6.W))
+  val th3In = Wire(SInt(6.W))
+  when(!bTop1 && !bTop2) {
+    // Top fractional bits 00: B/W in [2, 2.5).
+    // Thresholds: -6, -4, -2, 1, 3, 5.
+    thNeg2In := (-6).S.pad(6)
+    thNeg1In := (-4).S.pad(6)
+    th0In := (-2).S.pad(6)
+    th1In := (1).S.pad(6)
+    th2In := (3).S.pad(6)
+    th3In := (5).S.pad(6)
+  }.elsewhen(!bTop1 && bTop2) {
+    // Top fractional bits 01: B/W in [2.5, 3).
+    // Thresholds: -7, -5, -2, 1, 4, 6.
+    thNeg2In := (-7).S.pad(6)
+    thNeg1In := (-5).S.pad(6)
+    th0In := (-2).S.pad(6)
+    th1In := (1).S.pad(6)
+    th2In := (4).S.pad(6)
+    th3In := (6).S.pad(6)
+  }.otherwise {
+    // Top fractional bits 1x: B/W in [3, 4).
+    // Thresholds: -9, -6, -2, 1, 5, 8.
+    thNeg2In := (-9).S.pad(6)
+    thNeg1In := (-6).S.pad(6)
+    th0In := (-2).S.pad(6)
+    th1In := (1).S.pad(6)
+    th2In := (5).S.pad(6)
+    th3In := (8).S.pad(6)
+  }
+```
+
+代码里出现的各项阈值，都来自于上面的推导。这些计算出来的阈值，保存在寄存器里，然后在 radix-4 的 SRT 除法里，用高 6 位之和与各阈值比较，选取对应的商和对应的下一轮余数 的 carry-save form：
+
+```scala
+  /** Advance the carry-save radix-4 SRT recurrence by one digit.
+    *
+    * Returns the next carry-save residual and the quotient masks after
+    * shifting in two quotient bits.
+    */
+  def srt4Step(
+      sumIn: UInt,
+      carryIn: UInt,
+      posIn: UInt,
+      negIn: UInt
+  ): (UInt, UInt, UInt, UInt) = {
+    // 6-bit estimate h of zhat/W, with z = 4R and W = 2^(mBits-1).
+    // h = floor(sum/2^(mBits-3)) + floor(carry/2^(mBits-4)) modulo 64.
+    val sumTop = sumIn(fmt.mBits + 2, fmt.mBits - 3)
+    val carryTop = carryIn(fmt.mBits + 1, fmt.mBits - 4)
+    val estimate = (sumTop +& carryTop)(5, 0).asSInt
+
+    // CSA update operands for R' = 4R - d*B: 4*sum, 8*carry, and -d*B.
+    val sumShift = Cat(sumIn(fmt.mBits, 0), 0.U(2.W))
+    val sumShiftPlusOne = Cat(sumIn(fmt.mBits, 0), 1.U(2.W))
+    val carryShift = Cat(carryIn(fmt.mBits - 1, 0), 0.U(3.W))
+    val bU = manBReg.pad(fmt.mBits + 3)
+    val b2U = Cat(bU(fmt.mBits + 1, 0), 0.U(1.W))
+    val b3U = b3Reg
+
+    // Precompute all seven CSA candidates in parallel with digit selection.
+    val (sumP3, carryP3) = csa(sumShiftPlusOne, carryShift, ~b3U)
+    val (sumP2, carryP2) = csa(sumShiftPlusOne, carryShift, ~b2U)
+    val (sumP1, carryP1) = csa(sumShiftPlusOne, carryShift, ~bU)
+    val (sumZ, carryZ) = csa(sumShift, carryShift, 0.U((fmt.mBits + 3).W))
+    val (sumN1, carryN1) = csa(sumShift, carryShift, bU)
+    val (sumN2, carryN2) = csa(sumShift, carryShift, b2U)
+    val (sumN3, carryN3) = csa(sumShift, carryShift, b3U)
+
+    // Monotonic "digit >= boundary" flags from the registered P-D
+    // thresholds.  The thresholds themselves already include the B-region
+    // selection and are ready from flops each cycle.
+    val geNeg2 = estimate >= thNeg2Reg
+    val geNeg1 = estimate >= thNeg1Reg
+    val ge0 = estimate >= th0Reg
+    val ge1 = estimate >= th1Reg
+    val ge2 = estimate >= th2Reg
+    val ge3 = estimate >= th3Reg
+
+    val digitSel = Seq(
+      ge3,
+      ge2 && !ge3,
+      ge1 && !ge2,
+      ge0 && !ge1,
+      geNeg1 && !ge0,
+      geNeg2 && !geNeg1,
+      !geNeg2
+    )
+    val candidateSums = Seq(sumP3, sumP2, sumP1, sumZ, sumN1, sumN2, sumN3)
+    val candidateCarries = Seq(
+      carryP3, carryP2, carryP1, carryZ, carryN1, carryN2, carryN3
+    )
+    val nextSum = Mux1H(digitSel, candidateSums)
+    val nextCarry =
+      Mux1H(digitSel, candidateCarries.map(_(fmt.mBits + 1, 0)))
+
+    // Digit +3,+2,+1,0,-1,-2,-3 occupies two adjacent signed quotient bits.
+    val posHigh = digitSel(0) || digitSel(1)
+    val posLow = digitSel(0) || digitSel(2)
+    val negHigh = digitSel(5) || digitSel(6)
+    val negLow = digitSel(4) || digitSel(6)
+    val nextPos = Cat(
+      posIn(iterCycles * 2 - 2, 0),
+      posHigh.asUInt,
+      posLow.asUInt
+    )
+    val nextNeg = Cat(
+      negIn(iterCycles * 2 - 2, 0),
+      negHigh.asUInt,
+      negLow.asUInt
+    )
+    (nextSum, nextCarry, nextPos, nextNeg)
+  }
+```
+
+和之前多周期第二版不同的是，如果直接用 radix-4 而不是两个 radix-2，可能会出现多算了一位商的情况。这不是问题，直接当成额外的 sticky 位去处理即可：
+
+```scala
+      // Find the round bit at the original mBits precision in the extended
+      // quotient.  When q0 == 1 the round bit is q(mBits + 1); when q0 == 0
+      // it is q(mBits + 2).  All generated quotient bits below that round
+      // bit, including extra bits beyond mBits + 2, fold into sticky.
+      val roundPosQ0One = iterCycles * 2 - fmt.mBits - 1
+      val roundPosQ0Zero = iterCycles * 2 - fmt.mBits - 2
+      val roundBit = Mux(
+        step3.msb,
+        rawResMan(roundPosQ0One),
+        rawResMan(roundPosQ0Zero)
+      )
+      val stickyBit = Mux(
+        step3.msb,
+        rawResMan(roundPosQ0One - 1, 0).orR || remainderNonZero,
+        (if (roundPosQ0Zero == 0) false.B
+         else rawResMan(roundPosQ0Zero - 1, 0).orR) || remainderNonZero
+      )
+```
 
 ## 参考
 
