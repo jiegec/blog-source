@@ -1608,13 +1608,50 @@ radix-4 的商位选择依赖于 $B$ 所在的区间。一种做法是提前根�
 它的思路是这样的：
 
 1. 首先看左侧：
-    1. 枚举第一轮 radix-4 的 7 种商位选择。每种商位各配一个 CSA，算出对应的 $4s_j-q_iB$ 的 carry-save 形式，得到 7 个候选余数；对每个候选余数各用一个 QSLC，求出第二轮对应的商位，共得到 7 个候选商位。
+    1. 枚举第一轮 radix-4 的 7 种商位选择。每种商位各配一个 CSA，算出对应的 $4s_j-q_iB$ 的 carry-save 形式，得到 7 个候选余数；对每个候选余数各用一个 QSLC，求出第二轮对应的商位，共得到 7 个候选商位。因为这 7 个 CSA 只有最高 6 位要参与后续 QSLC 的计算，所以其余的低位也就不用计算了。
     2. 与此同时，第一轮的 QSLC 根据当前余数算出第一轮实际采用的商位 $q_i$，再用它控制一个 MUX，从上述 7 个第二轮候选商位中选出实际的 $q_{i+1}$。
 2. 再看右侧的数据通路：
     1. 先用第一轮 QSLC 算出的 $q_i$ 选择 $q_iB$，送入一个 CSA，算出第一轮的实际余数。
     2. 再用第二轮商位 $q_{i+1}$ 选择 $q_{i+1}B$，送入另一个 CSA，算出第二轮的实际余数并输出。
 
 这里的核心是：通过复制多份 CSA 和 QSLC，并行枚举第一轮的所有可能，对每种可能提前算出第二轮商位；同时计算第一轮的实际商位，再用它从这些候选的第二轮商位中选出真正要用的那个。
+
+对应的代码：
+
+枚举第一轮 radix-4 的 7 种商位选择，对应 7 个 CSA，这些 CSA 只需要计算最高 6 位：
+
+```scala
+  val candidateTops = srt4CandidateTops(sumReg, carryReg)
+```
+
+接着，对这 7 个高位可能，分别做一个 QSLC，得到对应的 7 个第二轮的候选商位：
+
+```scala
+  val sel2Candidates = candidateTops.map { case (s, c) =>
+    srt4DigitSelectFromTops(s, c)
+  }
+```
+
+然后，第一轮的 QSLC 根据当前余数算出第一轮实际采用的商位 $q_i$：
+
+```scala
+  val sel1 = srt4DigitSelect(sumReg, carryReg)
+```
+
+再用它控制一个 MUX，从上述 7 个第二轮候选商位中选出实际的 $q_{i+1}$：
+
+```scala
+  val sel1Bits = (0 until 7).map(i => sel1(i))
+  val sel2 = Mux1H(sel1Bits, sel2Candidates)
+```
+
+至此，两轮的商位都求出来了，最后就是用两级 CSA 进行完整的余数计算：
+
+```scala
+  val (sum1, carry1) = srt4Update(sumReg, carryReg, sel1)
+  val (nextSum, nextCarry) = srt4Update(sum1, carry1, sel2)
+```
+
 
 ## 参考
 
