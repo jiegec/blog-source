@@ -278,6 +278,8 @@ object FloatFmt {
 
 ## 第二版：给第一版增加 rounding mode 支持
 
+### Round bit 和 sticky bit
+
 接下来进入第二版：在第一版的基础上，增加 rounding mode 支持。
 
 前面提到，为了实现 rounding，需要判断被舍去的部分等于零、小于 1/2、恰好等于 1/2，还是大于 1/2（在 1/2 和 1 之间）。一个简单的做法是，直接拿被舍去的部分和 0、1/2 对应的值做比较。以上面 bf16 的 Case 1 为例，被舍去的是 7 位 `ccccccc`，比较的结果就是：
@@ -301,6 +303,8 @@ object FloatFmt {
 3. round toward zero：尾数不变，即 `false`
 4. round to nearest, ties to away：如果小于 1/2，尾数不变；如果大于或等于 1/2，尾数加一；合起来就是 `roundBit`
 5. round to nearest, ties to even：如果小于 1/2，尾数不变；如果等于 1/2，在 lsb 是 1 时加一；如果大于 1/2，尾数加一；合起来就是 `roundBit && (stickyBit || lsb)`
+
+### 计算 rounding
 
 封装一下，就得到了下面的代码：
 
@@ -375,6 +379,8 @@ object FloatFmt {
     increment
   }
 ```
+
+### 在第一版基础上修改
 
 有了这个函数之后，就可以改造第一版浮点乘法单元了。先看第三步：原有的第三步只根据进位情况截取结果尾数；现在还需要计算被舍去部分的 round bit 和 sticky bit：
 
@@ -493,6 +499,8 @@ object FloatFmt {
 
 ## 第三版：给第二版增加 subnormal 支持
 
+### 识别 subnormal 输入
+
 前两个版本都只支持 normal 浮点数。第三版引入 subnormal 支持。subnormal 的特点是 exp 固定为 eMin，也就是 1 - bias，尾数没有隐含的一，而是 `0.Man`。为了支持 subnormal，首先要检测输入的类型：
 
 ```scala
@@ -515,6 +523,8 @@ object FloatFmt {
 ```
 
 考虑到后面还要支持 zero、infinity 和 NaN，这里就顺带把它们也检测了。有了这些检测，就能知道哪些输入是 subnormal。
+
+### 规格化 subnormal 输入
 
 接下来，想想怎么处理 subnormal。已有的代码都是按带隐含 1 的 normal 处理的，1 在最高位，这样后面判断是否进位时只有两种可能。如果直接让 normal 乘 subnormal，那么乘积里最高位的 1 可能出现在很多位置。这里给一个简单的做法：把 subnormal 转成 `1.xxx` 的形式，也就是找到最高的 1，把它左移对齐到最高位，同时调整指数。需要注意的是，这样得到的指数可能超出 eBits 位能表示的范围，需要多加一位来表示。
 
@@ -655,6 +665,8 @@ object FloatFmt {
     }
   }
 ```
+
+### 处理 subnormal 输出
 
 接下来是比较复杂的一部分：输入的 subnormal 已经被规格化成 exp 范围更大的 normal 参与计算，但最终的结果可能落到 normal 范围以下，这时还要转成 subnormal 或者 zero。这里分两种情况：
 
@@ -809,12 +821,16 @@ object FloatFmt {
 
 ## 第四版：给第三版增加 zero/infinity/NaN 支持
 
+### 特殊输入
+
 接下来，第四版增加 zero、infinity 和 NaN 支持。之前的代码里已经判断了输入的类型，要做的事情就是加一些额外的判断，把几种特殊情况处理一下：
 
 1. 涉及 NaN 的计算，结果都是 qNaN（quiet NaN）
 2. 0 乘以无穷，也是 qNaN
 3. normal/subnormal/无穷乘以无穷，还是无穷
 4. normal/subnormal/零乘以零，还是零
+
+### 溢出处理
 
 还要处理乘法过程中 exp 超出 eMax 的情况（也就是 biased exponent 超过 `2 * bias`），第三版只处理了 subnormal。做法也很简单：如果 rounding 之后的 exp 大于 eMax，说明结果已经超过最大可表示的 normal 数 maxFinite（biased exponent 为 `2 * bias`，man 全一），此时要根据 rounding mode 和结果符号决定最终值：
 
@@ -984,6 +1000,8 @@ object FloatFmt {
 
 ## 第五版：给第四版增加 exception flag 支持
 
+### underflow 的判定
+
 第五版补上最后一块功能：计算 exception flag。浮点乘法里几种 exception flag 的计算方式如下：
 
 - invalid：运算不合法，在 0 乘以无穷或者出现 sNaN 时设置 invalid
@@ -1027,6 +1045,8 @@ round to nearest, ties to even: +1
 ```
 
 就是这个 1 bit 之差，导致了在 after rounding 模式下，为了计算 underflow，需要按 normal 精度重新做一次 rounding，而不能直接借用最终的结果；好在可以直接复用第三步算出来的 round 和 sticky bit。
+
+### 计算 exception flags
 
 下面给出相关代码：
 
@@ -1530,6 +1550,8 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
 
 ## 第九版：去掉左移，仅进行一次右移
 
+### 为什么可以只右移一次
+
 第八版为了处理 normal 乘以 subnormal：因为 subnormal 的 mantissa 开头有 leading zero，normal x subnormal 的乘积开头也会有；为了和 normal x normal 一起处理，就先统计 subnormal 的 leading zero count，再把乘积左移，把乘积开头的 1 对齐到 normal x normal 的位置，这样后续只需判断最高位有没有进位。但如果乘积结果是 subnormal，后面还要再右移一次。这样左移和右移都在关键路径上，能不能去掉左移、只保留一次右移呢？
 
 答案是可以的。之前的左移只是为了统一两种情况、方便判断进位；其实在已知 subnormal 的 leading zero count 时，可以直接找到进位所在的位置，也能算出对应的乘积指数，从而判断结果是 normal 还是 subnormal。这样，算出最终结果只需要一次右移，就能同时处理进位/不进位、结果是 normal/subnormal 的各种情况。
@@ -1609,6 +1631,8 @@ Right shift by (eMin-mBits)-(expA+expB-2*mBits) = 1 - bias + mBits - expA - expB
 再讲讲 round/sticky 位处理的一个 trick。之前的代码都是根据右移位数逐位判断 round 和 sticky。对于 round，有一种更省事的做法：给要右移的数在低位补一位 0，整体右移后，最低位自然就是 round bit。对于 sticky，之前的做法是对原数逐位判断是否会被舍去，再做 orR 规约；更快的做法是，根据右移位数把原数左移，让所有被舍去的位都堆到高位，再对这部分做 orR 规约，时序会比逐位判断好一些。
 
 和之前一样，也要针对进位与不进位两种情况分别计算 round/sticky；还要为 tininess after rounding 的计算准备一份 round/sticky。这里不再赘述，具体推导见下面的代码注释。
+
+### 代码实现
 
 接下来看代码，首先是计算 leading zero count 部分，这里为了统一 normal x normal 和 normal x subnormal 情况，直接计算了 leading zero count+1，这样在 normal x normal 的情况下设为零，可以简化后续的逻辑：
 

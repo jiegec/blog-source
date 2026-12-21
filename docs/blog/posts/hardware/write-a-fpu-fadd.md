@@ -295,6 +295,8 @@ Case 2:
 
 ## 第三版：支持负数和 subnormal
 
+### 浮点减法的分类
+
 第三版要支持 subnormal，也要支持浮点减法，比如正数加负数。此时先考虑几种情况：
 
 - normal + subnormal 的处理过程基本和 normal + normal 一样，只是 subnormal 的尾数不再补充开头的一
@@ -346,6 +348,8 @@ Case 2:
 如果要精确计算，就要把 X 的尾数左移，低位补零，对齐到 Y 的指数；expX 和 expY 的差值可能很大，需要补很多个零，加法器的宽度也会变得很宽。有了精确的和之后，再统计 leading zero、做 rounding，确实可行，但硬件开销很大，所以浮点加法器通常不这么做。低精度（比如 FP8）的点积单元倒是有理由这样做：指数位数少，又想尽量保证中间计算的精度，乘积又不止两个，没法区分 far 和 close 两种情况，只好把多个乘积都对齐到同一个指数上，再做精确求和。
 
 这就是浮点加法单元常用的 dual path 设计。far path 处理指数之差较大的情况，此时不会出现大量尾数相消，结果的指数只有少数几种可能，rounding 也比较好做；close path（又称 near path）处理指数之差较小的情况，此时尾数可能大量相消，结果的指数有很多种可能，但被舍去的位很少，甚至没有，可以直接算出精确值。
+
+### 输入处理
 
 接下来看代码。首先处理输入的 normal 或 subnormal，恢复出指数和尾数：
 
@@ -413,6 +417,8 @@ Case 2:
     }
   }
 ```
+
+### far path
 
 接下来考虑 far path，也就是指数之差比较大（expDiff >= 2）的情况。此时让 Y 的尾数右移，使它的指数和 X 相等，然后进行加法或减法。为了实现减法，这里的做法是取 Y 的相反数，也就是取反加一，再右移，留下来的部分和 X 的尾数求和。这样既处理了加法又处理了减法，最高位的 1 有三种情况：加法进位、位置不变，或者减法后往右走了一位。为了应对这三种情况，这里额外引入了一个 guard bit：guard bit 是 1/2 LSB，round bit 是 1/4 LSB，sticky bit 是其余位的按位或。这三个 bit 来自 Y 对齐时被移出去的低位，最终的 round 和 sticky bit 都从它们推导出来。之所以要多引入一个 guard bit，是因为减法后最高位的 1 往右移了一位，需要往结果尾数里补回原来从 Y 移出来的一位：
 
@@ -555,6 +561,8 @@ Case 3:
   }
 ```
 
+### close path
+
 接下来是 close path，即 expDiff <= 1，那么 expDiff 只能是 0 或者 1。既然如此，让 X 的尾数不变（expDiff=0）或者左移一位（expDiff=1），然后和 Y 的尾数求和，这样就可以得到精确的尾数了。如果和是负数，那就再取反，得到它的绝对值。分类讨论绝对值的几种情况：
 
 1. 绝对值恰好是零：结果就是零，按规则确定符号
@@ -672,6 +680,8 @@ Case 3:
     }
   }
 ```
+
+### 合并两条路径的结果
 
 接着，就是根据 expDiff 的范围选择从哪一条路径获得计算结果，进行 rounding 和可能的进位处理：
 
@@ -957,9 +967,13 @@ Case 3:
 
 ## 第六版：把加法也挪到 far path
 
+### 调整两条路径的职责
+
 在之前的设计里，far path 负责 expDiff >= 2 的情况，close path 负责 expDiff <= 1 的情况。但实际上，far path 也能处理 expDiff <= 1 的加法：照常右移对齐即可，只要特判一下 subnormal + subnormal，处理进位到最小 normal 的情况，其余都能复用现有代码。
 
 而 close path 如果只负责 expDiff <= 1 的减法，就可以带来优化：首先，减法不会产生进位；其次，close path 的 rounding 很简单，因为被舍去的位最多只有一位（最高位的 1 位置不变的情况下），其他情况都是精确的。这样，原来是 far 和 close 都做完、在第三步选完结果之后才做 rounding，现在可以改成 far 和 close 各自做 rounding，最后再选结果。close path 的 rounding 因此可以大大简化，关键路径也能缩短。
+
+### far path
 
 首先来看 far path 的改动，就是增加了 subnormal + subnormal 的特判，然后把原来第三步的 rounding 挪到了 far path 里面：
 
@@ -1002,6 +1016,8 @@ Case 3:
       val expAdj =
         Mux(carryAfterPlus, resExp +& 1.S, resExp)
 ```
+
+### close path
 
 接着看 close path。首先，现在只有减法一种情况，可以减少一个 Mux。其次，之前是先求 X-Y，如果结果是负的再取反；这样比较慢，所以改成同时计算 X-Y 和 Y-X，再根据 X-Y 的符号位决定用哪一个作为绝对值。代码：
 
@@ -1103,6 +1119,8 @@ Case 3:
         }
       }
 ```
+
+### 合并两条路径的结果
 
 这样第三步就不用再做 rounding，直接从两条 path 里选结果即可：
 
@@ -1440,9 +1458,13 @@ Case 3:
 
 ## 第十版：让指数带有 bias，把 overflow 检测挪到各 case 当中
 
+### 分析
+
 在之前的代码里，先把指数的 bias 去掉，最后计算完再把 bias 加回来，一来一回多花了一些逻辑。但如果简单地把所有指数都带上 bias，会出现新的时序问题：指数不带 bias 的时候，判断溢出就是看 exp 是否大于 bias，而 bias 是 2^(eBits-1)-1，比较起来很容易，只需要看 eBits 这一位是不是 1。指数带上 bias 之后，就要看 exp 是否大于 2*bias，也就是 2^eBits-2；这相当于判断 exp 的 eBits+1 这一位是不是 1，或者 eBits 位全一（2^eBits-1），更费劲一些。一来一回，可能反而得不偿失。
 
 为了解决这个问题，还是用之前的思路：既然有 far path 和 close path，每个 path 里又分多个 case，那就对每个 case 分别判断 overflow，最后再选结果；这些判断可以和其他计算并行，延迟就能被隐藏。而且有些 case 根本不可能溢出，还能再简化。
+
+### 直接存储带 bias 的指数
 
 这就是第十版的改动，首先，直接存带 bias 的指数：
 
@@ -1511,6 +1533,8 @@ Case 3:
     }
   }
 ```
+
+### far path 分情况检测 overflow
 
 在 far path 里，对三个 case 分别判断 overflow：
 
@@ -1600,6 +1624,8 @@ Case 3:
         Seq(case1Overflow, case2Overflow, case3Overflow)
       )
 ```
+
+### close path
 
 close path 里只有减法，不可能出现 overflow，所以 overflow 只可能来自 far path：
 
