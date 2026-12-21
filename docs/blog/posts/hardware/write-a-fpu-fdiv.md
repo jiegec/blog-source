@@ -1603,11 +1603,11 @@ radix-4 的商位选择依赖于 $B$ 所在的区间。一种做法是提前根�
 
 ## 多周期第五版：级联两级 radix-4 SRT 并改进时序
 
-如上所述，想进一步提高到 radix-16，仅靠级联两个 radix-4 SRT 仍达不到 2 GHz 的频率要求，需要缩短关键路径的延迟。按论文 [SRT Division Architectures and Implementations](https://ieeexplore.ieee.org/document/614875/) 的分类，这属于 Overlapped remainder formation（重叠余数生成）的方式。图中 QSLC 是商选择逻辑（quotient selection logic），根据余数的高几位选择商位。图片取自论文 Figure 4：
+如上所述，想进一步提高到 radix-16，仅靠级联两个 radix-4 SRT 仍达不到 2 GHz 的频率要求，需要缩短关键路径的延迟。按论文 [SRT Division Architectures and Implementations](https://ieeexplore.ieee.org/document/614875/) 的分类，这是一种 Overlapped remainder formation（重叠余数生成）的设计。如下图所示（论文 Figure 4），图中 QSLC 是商选择逻辑（quotient selection logic），根据余数的高几位选择商位：
 
 ![直接级联两级 radix-4 SRT：两轮 QSLC 与 MUX 串在关键路径上](./write-a-fpu-fdiv-srt-radix16-cascaded.png)
 
-可以看到，直接级联两级 radix-4 SRT 时，两轮 QSLC+MUX 串在同一条关键路径上，达不到时序要求。因此，多周期第五版采用论文 Figure 3 的设计：
+可以看到，这种设计较慢：两轮 QSLC+MUX 串在同一条关键路径上，达不到时序要求。论文中更快的设计如下图所示（Figure 3），多周期第五版采用的就是这一种：
 
 ![级联两级 radix-4 SRT 的改进结构：并行枚举第一轮商位并预计算第二轮商位](./write-a-fpu-fdiv-srt-radix16-speculative.png)
 
@@ -1700,5 +1700,3 @@ radix-4 的商位选择依赖于 $B$ 所在的区间。一种做法是提前根�
 - [SRT Division Architectures and Implementations](https://ieeexplore.ieee.org/document/614875/)
 
 这里用到的一些实现和优化，参考了上述文档。
-
-
