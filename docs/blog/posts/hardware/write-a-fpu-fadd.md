@@ -15,7 +15,7 @@ categories:
 
 <!-- more -->
 
-这一篇的目标是：实现一个符合 IEEE 754 标准的浮点加法单元。
+这篇文章的目标是：实现一个符合 IEEE 754 标准的浮点加法单元。
 
 同系列的三篇博客：
 
@@ -25,7 +25,7 @@ categories:
 
 ## 浮点加法原理
 
-先分析一下浮点加法要做什么。虽然叫浮点加法，但它也要处理减法：浮点数用符号位和绝对值表示，没法像整数补码那样把加法和减法统一起来，所以浮点加法器实际上既要支持浮点加法，也要支持浮点减法。
+先分析一下浮点加法要做什么。虽然叫加法，但它也要处理减法：浮点数用符号位和绝对值表示，没法像整数补码那样把加法和减法统一起来，所以浮点加法器实际上要同时支持加法和减法。
 
 从最简单的情况开始：以 bf16 为例，两个正数相加，并且指数相同（expA = expB）：
 
@@ -36,7 +36,7 @@ categories:
  cc.ccccccc x 2^expA
 ```
 
-相加后可能会进位（结果为 `1c.ccccccc`），也可能不进（结果为 `1.ccccccc`）。是否进位决定了尾数要不要右移一位，同时指数也要跟着调整。如果 expA 和 expB 不相等，不妨设 expA > expB，那么 A 必然是 normal（如果 A 是 subnormal，它的指数已经是最小的 eMin，不会比 B 还大），此时就要把 B 的尾数右移，让二者的指数一致：
+相加后可能会进位（结果为 `1c.ccccccc`），也可能不进（结果为 `1.ccccccc`）。是否进位决定了尾数要不要右移一位，同时指数也要跟着调整。如果 expA 和 expB 不相等，不妨设 expA > expB，那么 A 必然是 normal（如果 A 是 subnormal，它的指数已经是最小的 eMin，不可能大于 B 的指数）。此时要把 B 的尾数右移，让二者的指数一致：
 
 ```
   1.aaaaaaa x 2^expA
@@ -51,7 +51,7 @@ right shift b:
  cc.cccccccbbb x 2^expA
 ```
 
-对齐之后依然可能进位，也可能不进，指数还是由 A 来主导。
+对齐之后依然可能进位，也可能不进，不过指数仍以 A 为基准。
 
 如果是减法，情况就不一样了。假设还是 expA = expB，且 A 的绝对值大于或等于 B 的绝对值：
 
@@ -62,17 +62,17 @@ right shift b:
   c.ccccccc x 2^expA
 ```
 
-这时不但不会进位，反而可能出现很多前导零：`1.1111111 - 1.1111110 = 0.0000001`。因此需要重新 normalize，可能要把尾数左移很多位；如果两个数正好相等，结果则直接变成零。
+这时不但不会进位，反而可能出现很多前导零：`1.1111111 - 1.1111110 = 0.0000001`。因此需要重新规格化，可能要把尾数左移很多位；如果两个数正好相等，结果直接变成零。
 
 所以，浮点加法的主要流程是：
 
-1. 找到指数更大的那个数，把另一个数的尾数右移，使二者的指数相等
-2. 把对齐后的尾数相加或相减
-3. 重新规格化，得到最终结果
+1. 找到指数更大的那个数，把另一个数的尾数右移，使二者的指数相等。
+2. 把对齐后的尾数相加或相减。
+3. 重新规格化，得到最终结果。
 
-## 第一版：仅支持正 normal 浮点和 round toward zero
+## 第一版：仅支持正的 normal 浮点和 round toward zero
 
-先来实现第一版：只支持两个正的 normal 浮点相加，rounding mode 也只支持 round toward zero。既然只有加法，那就按上面说的方法分几步来做：
+先来实现第一版：只支持两个正的 normal 浮点数相加，rounding mode 也只支持 round toward zero。既然只有加法，那就按上面说的方法分几步来做：
 
 第一步，找出 A 和 B 中指数更大的那个，记为 X，另一个记为 Y；同时把指数和尾数还原出来：
 
@@ -142,7 +142,7 @@ X 是指数更大的那个，接下来把 Y 的尾数右移，右移的位数就
   }
 ```
 
-求和之后，因为都是正的 normal 浮点数，只需要考虑两种情况：如果产生进位，尾数就要右移一位，取进位后的 mBits 位作为结果尾数，指数是 X 的指数加一；如果没有进位，就取最高位 1 后面的 mBits 位作为结果尾数，指数就是 X 的指数：
+求和之后，因为都是正的 normal 浮点数，只需要考虑两种情况：如果产生进位，尾数就要右移一位，指数为 X 的指数加一，取进位后的 mBits 位作为结果尾数；如果没有进位，就取最高位 1 后面的 mBits 位作为结果尾数，指数仍为 X 的指数：
 
 ```
 Case 1:
@@ -211,9 +211,9 @@ Case 2:
 
 这样就完成了第一版的浮点加法单元。
 
-## 第二版：给第一版增加所有 rounding mode 支持
+## 第二版：补齐所有 rounding mode
 
-第二版在第一版的基础上，把剩下四种 rounding mode 也补上。回忆一下浮点乘法：为了实现各种 rounding mode，需要维护 round bit 和 sticky bit。其中 round bit 是被舍去的最高位，也就是 1/2 LSB；sticky bit 是被舍去的其余位的按位或。
+第二版在第一版的基础上，把剩下四种 rounding mode 也补上。回想一下浮点乘法里的做法：为了实现各种 rounding mode，需要维护 round bit 和 sticky bit。其中 round bit 是被舍去的最高位，也就是 1/2 LSB；sticky bit 是被舍去的其余各位的按位或。
 
 还是分进位和不进位两种情况，看看 round bit 和 sticky bit 分别怎么算。先看不进位的情况：
 
@@ -226,7 +226,7 @@ Case 1:
           ^123
 ```
 
-`^` 指向的是结果尾数的 LSB，后面标出的三位都来自 Y。按定义，round bit 就是 1 指向的那一位，sticky bit 就是 2 和 3 指向的这两位的按位或。所以这种情况下，只需要根据右移的位数，也就是两个指数之差，从 Y 的尾数里选取对应的位来计算 round bit 和 sticky bit：
+`^` 指向的是结果尾数的 LSB，后面标出的三位都来自 Y。按定义，round bit 就是 1 指向的那一位，sticky bit 是 2 和 3 指向的两位的按位或。所以这种情况下，只需要根据右移的位数（也就是两个指数之差），从 Y 的尾数里选取对应的位来计算 round bit 和 sticky bit：
 
 ```scala
       // roundBit is Y's first discarded bit, at position rightShift-1.
@@ -256,7 +256,7 @@ Case 2:
          ^1234
 ```
 
-进位之后，结果尾数取的是更高一位的那段，LSB 也就比上一种情况更靠左一位：round bit 变成了原来的 LSB（1 指向的位），sticky bit 则是原来的 round bit（2 指向的位）再或上原来的 sticky bit（3 和 4 指向的两位的 OR）：
+进位之后，结果尾数取的是更高一位的那段，LSB 也就比上一种情况更靠左一位：round bit 变成了原来的 LSB（1 指向的位），sticky bit 则是原来的 round bit（2 指向的位）再或上原来的 sticky bit（3 和 4 指向的两位的按位或）：
 
 ```scala
       // When carry == 1, sum[0] is the first discarded bit after the
@@ -297,23 +297,23 @@ Case 2:
         Mux(carry || carryAfterPlus, step1.expXActual + 1.S, step1.expXActual)
 ```
 
-这里用一个 Mux 就能同时处理加法进位和加一带来的进位这两种情况的指数调整：两种进位不会同时发生。加法进位之后，如果保留下来的尾数全是 1（比如 bf16 中两个指数相同的 `1.1111111` 相加，得到 `11.1111110`，归一化后是 `1.1111111 × 2^(exp+1)`；此时 `carry = 1`，保留的 `resMan` 全是 1，但 `rightShift = 0`，没有任何位被舍去，`roundBit` 和 `stickyBit` 都是 0，`increment = 0`），被舍去的位就一定都是 0，也就不会再加一；只要被舍去的位里有一个 1，尾数就不可能全是 1，加一也不会再进位。
+这里用一个 Mux 就能同时处理加法进位和加一带来的进位这两种情况下的指数调整：两种进位不会同时发生。加法进位之后，如果保留下来的尾数全是 1（比如 bf16 中两个指数相同的 `1.1111111` 相加，得到 `11.1111110`，规格化后是 `1.1111111 × 2^(exp+1)`；此时 `carry = 1`，保留的 `resMan` 全是 1，但 `rightShift = 0`，没有任何位被舍去，`roundBit` 和 `stickyBit` 都是 0，`increment = 0`），被舍去的位就一定都是 0，也就不会再加一；只要被舍去的位里有一个 1，尾数就不可能全是 1，加一也不会再进位。
 
 ## 第三版：支持负数和 subnormal
 
 ### 浮点减法的分类
 
-第三版要支持 subnormal，也要支持浮点减法，比如正数加负数。此时先考虑几种情况：
+第三版要支持 subnormal，也要支持浮点减法（比如正数加负数）。先考虑以下几种情况：
 
-- normal + subnormal 的处理过程基本和 normal + normal 一样，只是 subnormal 的尾数不再补充开头的一
-- subnormal + subnormal 或 subnormal - subnormal，这种情况下要看是否溢出到了 normal 范围，如果溢出了，那指数一定是 eMin，不会进位到更高的指数；如果没溢出，那么结果还是 subnormal
-- normal - normal/subnormal，此时可能出现尾数的抵消，需要数出抵消后尾数的 leading zero，左移并重新 normalize
+- normal + subnormal 的处理过程基本和 normal + normal 一样，只是 subnormal 的尾数不再补上开头隐含的 1。
+- subnormal + subnormal 或 subnormal - subnormal：要看结果是否进入 normal 范围。如果进入了，指数一定是 eMin，不会进位到更高的指数；如果没有，结果仍是 subnormal。
+- normal - normal/subnormal：此时可能出现尾数抵消，需要数出抵消后尾数的前导零个数，左移并重新规格化。
 
-这里主要的麻烦在于，如何计算 rounding。对于浮点加法，rounding 只需要考虑被移出去的低位，再根据进位与否来调整，不需要真的把低位的求和算出来，时序比较友好；对于浮点减法，需要等减法算完之后，才知道 leading one 在哪，指数应该是多少，再去找哪里是 LSB，计算 round 和 sticky bit，这就比较复杂，时序上也不划算。
+这里主要的麻烦在于如何计算 rounding。对于浮点加法，rounding 只需要考虑被移出去的低位，再根据进位与否来调整，不需要真的把低位的求和算出来，时序比较友好；对于浮点减法，要等减法算完才知道最高位的 1 在哪、指数应该是多少，然后才能确定 LSB 的位置并计算 round 和 sticky bit，比较复杂，对时序也不友好。
 
-针对浮点减法，这里就要利用二进制减法的特性，进行分类讨论：
+针对浮点减法，可以利用二进制减法的特性分类讨论：
 
-第一种情况，expX >= expY + 2，此时 X 肯定是 normal，那么无论怎么减，leading one 要么不动，最多只需要右移一位（`1.10-0.01=1.01`，`1.00-0.01=0.11`）：
+第一种情况，expX >= expY + 2。此时 X 肯定是 normal，无论怎么减，最高位的 1 要么不动，要么最多右移一位（`1.10-0.01=1.01`，`1.00-0.01=0.11`）：
 
 ```
 Case 1:
@@ -331,9 +331,9 @@ Case 2:
            ^12
 ```
 
-此时，rounding 比较简单，根据这两种情况分别算一下 round 和 sticky bit 即可。
+此时 rounding 比较简单，按这两种情况分别算出 round 和 sticky bit 即可。
 
-第二种情况，expX - expY <= 1，也就是说 expX = expY + 1 或者 expX = expY，这种情况下，可能出现很多个 leading zero，但与此同时，被舍去的位数就特别少了：
+第二种情况，expX - expY <= 1，也就是说 expX = expY + 1 或者 expX = expY。这种情况下可能出现很多前导零，但与此同时，被舍去的位数也特别少：
 
 ```
 Case 1:
@@ -349,15 +349,15 @@ Case 2:
    z.zzzzzz0 x 2^(expX-1)
 ```
 
-因此，两种情况下都能比较快地得到 rounding 所需的 round 和 sticky bit：指数差大时，只要看被移出去的低位和是否进位；指数差小时，被舍去的位很少甚至没有，可以直接算出精确的尾数。
+因此，两种情况下都能比较快地得到 rounding 所需的 round 和 sticky bit：指数差大时，只要看被移出去的低位以及是否进位；指数差小时，被舍去的位很少甚至没有，可以直接算出精确的尾数。
 
-如果要精确计算，就要把 X 的尾数左移，低位补零，对齐到 Y 的指数；expX 和 expY 的差值可能很大，需要补很多个零，加法器的宽度也会变得很宽。有了精确的和之后，再统计 leading zero、做 rounding，确实可行，但硬件开销很大，所以浮点加法器通常不这么做。低精度（比如 FP8）的点积单元倒是有理由这样做：指数位数少，又想尽量保证中间计算的精度，乘积又不止两个，没法区分 far 和 close 两种情况，只好把多个乘积都对齐到同一个指数上，再做精确求和。
+如果要精确计算，就要把 X 的尾数左移，低位补零，对齐到 Y 的指数；expX 和 expY 的差值可能很大，需要补很多个零，加法器的宽度也会变得很宽。有了精确的和之后，再统计前导零、做 rounding，确实可行，但硬件开销很大，所以浮点加法器通常不这么做。低精度（比如 FP8）的点积单元倒是有理由这样做：指数位数少，又想尽量保证中间计算的精度，乘积也不止两个，没法区分 far 和 close 两种情况，只好把多个乘积都对齐到同一个指数上，再做精确求和。
 
-这就是浮点加法单元常用的 dual path 设计。far path 处理指数之差较大的情况，此时不会出现大量尾数相消，结果的指数只有少数几种可能，rounding 也比较好做；close path（又称 near path）处理指数之差较小的情况，此时尾数可能大量相消，结果的指数有很多种可能，但被舍去的位很少，甚至没有，可以直接算出精确值。
+这就是浮点加法单元常用的 dual path 设计。far path 处理指数之差较大的情况，此时不会出现大量尾数相消，结果的指数只有少数几种可能，rounding 也比较好做；而 close path（又称 near path）处理指数之差较小的情况，此时尾数可能大量相消，结果的指数有很多种可能，但被舍去的位很少，甚至没有，可以直接算出精确值。
 
 ### 输入处理
 
-接下来看代码。首先处理输入的 normal 或 subnormal，恢复出指数和尾数：
+接下来看代码。先处理 normal 或 subnormal 输入，恢复出指数和尾数：
 
 ```scala
   val step1 = prefix("step1") {
@@ -426,7 +426,7 @@ Case 2:
 
 ### far path
 
-接下来考虑 far path，也就是指数之差比较大（expDiff >= 2）的情况。此时让 Y 的尾数右移，使它的指数和 X 相等，然后进行加法或减法。为了实现减法，这里的做法是取 Y 的相反数，也就是取反加一，再右移，留下来的部分和 X 的尾数求和。这样既处理了加法又处理了减法，最高位的 1 有三种情况：加法进位、位置不变，或者减法后往右走了一位。为了应对这三种情况，这里额外引入了一个 guard bit：guard bit 是 1/2 LSB，round bit 是 1/4 LSB，sticky bit 是其余位的按位或。这三个 bit 来自 Y 对齐时被移出去的低位，最终的 round 和 sticky bit 都从它们推导出来。之所以要多引入一个 guard bit，是因为减法后最高位的 1 往右移了一位，需要往结果尾数里补回原来从 Y 移出来的一位：
+接下来考虑 far path，也就是指数之差比较大（expDiff >= 2）的情况。此时让 Y 的尾数右移，使它的指数和 X 相等，然后进行加法或减法。为了实现减法，这里的做法是先取 Y 的相反数（也就是取反加一），再右移，留下来的部分和 X 的尾数求和。这样加法和减法就统一了，只需考虑最高位的 1 的三种情况：加法进位、位置不变，或者减法后往右走了一位。为了应对这三种情况，这里额外引入了一个 guard bit：guard bit 是 1/2 LSB，round bit 是 1/4 LSB，sticky bit 是其余位的按位或。这三个 bit 都来自 Y 对齐时被移出去的低位，最终的 round 和 sticky bit 都从它们推导出来。之所以要多引入一个 guard bit，是因为减法后最高位的 1 往右移了一位，需要往结果尾数里补回原来从 Y 移出来的一位：
 
 ```
 Case 1:
@@ -454,15 +454,15 @@ Case 3:
            ^rss
 ```
 
-其中 G 是 guard，即 Y 对齐后被舍去的最高位；R 是 round，即被舍去的次高位；S 是其余位的 sticky bit。根据 G、R、S，三种 case 分别可以得到最终用于 rounding 的 r（最终的 round bit）和 s（最终的 sticky bit），推导如下：
+其中 G 是 guard，即 Y 对齐后被舍去的最高位；R 是 round，即被舍去的次高位；S 是其余位的 sticky bit。根据 G、R、S，可以分别推出三种 case 最终用于 rounding 的 r（最终的 round bit）和 s（最终的 sticky bit）：
 
-- Case 1，进位，那么 r 等于求和的 LSB，s 等于 G | R | S
-- Case 2，最高位的 1 位置不变，那么 r 等于 G，s 等于 R | S
-- Case 3，最高位的 1 往右移了一位，那么 G 要成为结果尾数的最低位，r 等于 R，s 等于 S
+- Case 1，有进位：r 等于求和的 LSB，s 等于 G | R | S
+- Case 2，最高位的 1 位置不变：r 等于 G，s 等于 R | S
+- Case 3，最高位的 1 往右移了一位：G 要成为结果尾数的最低位，r 等于 R，s 等于 S
 
-所以 guard bit 的用途，是让 case 3 在最高位的 1 往右移一位时，还能给结果尾数补回一位；此时最终的 round 和 sticky 分别由 R 和 S 给出。实际做 rounding 时，除了尾数自身的 LSB，额外需要的信息就只有这两位。
+所以 guard bit 的用途，是在 case 3 中最高位的 1 往右移一位时，还能给结果尾数补回一位；此时最终的 round 和 sticky 分别由 R 和 S 给出。实际做 rounding 时，除了尾数自身的 LSB，被舍去位这一侧需要的信息就只有这两位。
 
-注意 GRS（guard/round/sticky）和 RS（round/sticky）的对应关系：最终要不要给尾数加一，除了要看 rounding mode、尾数自身的 LSB 和符号，被舍去位这一侧只需要 round 和 sticky 两位；但在浮点加法的场景里，最高位的 1 可能会右移一位，所以要先算出 GRS 这三位，才能在各种情况下都得到正确的 RS。
+注意 GRS（guard/round/sticky）和 RS（round/sticky）的对应关系：要决定要不要给尾数加一，除了 rounding mode、尾数自身的 LSB 和符号，只需要再知道被舍去一侧的 round 和 sticky；但在浮点加法里，最高位的 1 可能会右移一位，所以要先算出 GRS 这三位，才能在各种情况下都得到正确的 RS。
 
 对应代码如下：
 
@@ -569,13 +569,13 @@ Case 3:
 
 ### close path
 
-接下来是 close path，即 expDiff <= 1，那么 expDiff 只能是 0 或者 1。既然如此，让 X 的尾数不变（expDiff=0）或者左移一位（expDiff=1），然后和 Y 的尾数求和，这样就可以得到精确的尾数了。如果和是负数，那就再取反，得到它的绝对值。分类讨论绝对值的几种情况：
+接下来是 close path，即 expDiff <= 1，此时 expDiff 只能是 0 或者 1。既然如此，就让 X 的尾数保持不变（expDiff=0）或者左移一位（expDiff=1），再和 Y 的尾数求和，这样得到的就是精确的尾数。如果和是负数，就再取反得到它的绝对值。下面按绝对值的几种情况分类讨论：
 
-1. 绝对值恰好是零：结果就是零，按规则确定符号
-2. 最高位的 1 进位或位置不变：这时比较容易找到结果的尾数，以及 round bit 和 sticky bit 对应哪些位
-3. 出现了抵消：需要统计前导零的个数，把尾数左移，重新规格化
+1. 绝对值恰好是零：结果就是零，按规则确定符号。
+2. 最高位的 1 进位或位置不变：这时比较容易找到结果的尾数，以及 round bit 和 sticky bit 对应哪些位。
+3. 出现了抵消：需要统计前导零的个数，把尾数左移，重新规格化。
 
-最后，再判断结果落在 normal 还是 subnormal 的指数范围；如果是 subnormal，左移的位数还要根据指数来算。
+最后，还要判断结果落在 normal 还是 subnormal 的指数范围；如果是 subnormal，左移的位数还要根据指数来算。
 
 对应代码：
 
@@ -689,7 +689,7 @@ Case 3:
 
 ### 合并两条路径的结果
 
-接着，就是根据 expDiff 的范围选择从哪一条路径获得计算结果，进行 rounding 和可能的进位处理：
+接着，根据 expDiff 的范围选择从哪一条路径取结果，再做 rounding 和可能的进位处理：
 
 ```scala
   // Select the far/close result, then round once for both paths.
@@ -739,11 +739,11 @@ Case 3:
   }
 ```
 
-就这样，靠 far path 和 close path 的分类处理，以较小的硬件开销完成了计算。
+就这样，靠 far path 和 close path 的分工，以较小的硬件开销完成了计算。
 
 ## 第四版：支持 zero、infinity 和 NaN
 
-第四版把最后缺失的 zero、infinity 和 NaN 支持补上，分为两部分：一是检测指数是否溢出。如果溢出了，要根据 rounding mode 和结果符号选择 infinity 或 maxFinite，所以需要扩展部分指数计算的位数，才能看出是否溢出；二是处理输入的几种特殊情况，给出相应的结果。过程和浮点乘法类似，这里就不赘述了，直接给出判断各特殊情况的代码：
+第四版补上最后缺失的 zero、infinity 和 NaN 支持，改动分为两部分：一是检测指数是否溢出。如果溢出了，要根据 rounding mode 和结果符号选择 infinity 或 maxFinite，所以需要扩展一部分指数计算的位宽，才能看出是否溢出；二是处理输入的几种特殊情况，给出相应的结果。过程和浮点乘法类似，这里就不赘述了，直接给出判断各特殊情况的代码：
 
 ```scala
   val step4 = prefix("step4") {
@@ -878,18 +878,18 @@ Case 3:
 
 ## 第五版：支持 exception flags
 
-到了第五版，把 exception flags 的支持加上：
+到了第五版，把 exception flags 的支持也加上：
 
-- invalid：输入出现了 SNaN，或者出现了正无穷加负无穷
-- overflow：指数超出 eMax；即使最后 round 成了 maxFinite，也要设置
-- inexact：结果不精确（round 或者 sticky 非零），或者 overflow
+- invalid：输入中出现了 SNaN，或者出现了正无穷加负无穷。
+- overflow：指数超出 eMax；即使最后 round 成了 maxFinite，也要设置。
+- inexact：结果不精确（round 或 sticky 非零），或者 overflow。
 
 比较特别的是，其余两种 exception flags 不可能出现：
 
-- divide_by_zero：加法当然不会出现除以零的情况
-- underflow：underflow 的定义是 tiny 并且 inexact。对于浮点加法，如果结果是 subnormal，那么它一定是精确的：不可能出现比 subnormal 的 LSB 还小的数参与加法，所以 tiny 和 inexact 不可能同时成立，underflow 自然也不会被设置
+- divide_by_zero：加法当然不会出现除以零的情况。
+- underflow：underflow 的定义是 tiny 并且 inexact。对于浮点加法，如果结果是 subnormal，那么它一定是精确的：不可能有比 subnormal 的 LSB 还小的数参与加法，所以 tiny 和 inexact 不可能同时成立，underflow 自然也不会被设置。
 
-有了这个推导以后，浮点加法单元的 exception flags 计算比浮点乘法要简单得多：
+有了这个结论，浮点加法单元的 exception flags 计算比浮点乘法简单得多：
 
 ```scala
       // Default every flag to zero; only the branches below raise one.
@@ -969,19 +969,19 @@ Case 3:
       }
 ```
 
-到这里，经过五个版本的迭代，得到了一个符合 IEEE 754 标准的浮点加法单元，支持所有类型的输入和输出，以及所有 rounding mode 和 exception flag。接下来开始优化时序。
+到这里，经过五个版本的迭代，得到了一个符合 IEEE 754 标准的浮点加法单元，支持所有类型的输入和输出，以及所有 rounding mode 和 exception flags。接下来开始做时序优化。
 
 ## 第六版：把加法也挪到 far path
 
 ### 调整两条路径的职责
 
-在之前的设计里，far path 负责 expDiff >= 2 的情况，close path 负责 expDiff <= 1 的情况。但实际上，far path 也能处理 expDiff <= 1 的加法：照常右移对齐即可，只要特判一下 subnormal + subnormal，处理进位到最小 normal 的情况，其余都能复用现有代码。
+在之前的设计里，far path 负责 expDiff >= 2 的情况，close path 负责 expDiff <= 1 的情况。但实际上，far path 也能处理 expDiff <= 1 的加法：照常右移对齐即可，只要特判 subnormal + subnormal，处理好进位到最小 normal 的情况，其余都能复用现有代码。
 
-而 close path 如果只负责 expDiff <= 1 的减法，就可以带来优化：首先，减法不会产生进位；其次，close path 的 rounding 很简单，因为被舍去的位最多只有一位（最高位的 1 位置不变的情况下），其他情况都是精确的。这样，原来是 far 和 close 都做完、在第三步选完结果之后才做 rounding，现在可以改成 far 和 close 各自做 rounding，最后再选结果。close path 的 rounding 因此可以大大简化，关键路径也能缩短。
+而 close path 如果只负责 expDiff <= 1 的减法，就能带来优化：首先，减法不会产生进位；其次，close path 的 rounding 很简单，因为只有最高位的 1 位置不变时才会有一位被舍去，其他情况都是精确的。这样，原来是 far 和 close 都做完、在第三步选完结果之后才做 rounding，现在可以改成 far path 和 close path 各自先做 rounding，最后再选结果。close path 的 rounding 因此可以大大简化，关键路径也能缩短。
 
 ### far path
 
-首先来看 far path 的改动，就是增加了 subnormal + subnormal 的特判，然后把原来第三步的 rounding 挪到了 far path 里面：
+首先看 far path 的改动：增加了 subnormal + subnormal 的特判，然后把原来第三步的 rounding 挪到了 far path 里面：
 
 ```scala
       // Both operands subnormal (and therefore expDiff = 0): the exact sum
@@ -1025,7 +1025,7 @@ Case 3:
 
 ### close path
 
-接着看 close path。首先，现在只有减法一种情况，可以减少一个 Mux。其次，之前是先求 X-Y，如果结果是负的再取反；这样比较慢，所以改成同时计算 X-Y 和 Y-X，再根据 X-Y 的符号位决定用哪一个作为绝对值。代码：
+接着看 close path。首先，现在只有减法一种情况，可以减少一个 Mux。其次，之前是先求 X-Y，如果结果是负的再取反，这样比较慢；所以改成同时计算 X-Y 和 Y-X，再根据 X-Y 的符号位决定用哪一个作为绝对值。代码：
 
 ```scala
       // Align both mantissas to expY.  X is shifted left by expDiff (0 or 1),
@@ -1057,7 +1057,7 @@ Case 3:
       }
 ```
 
-接着就是上面说的：少了一种进位，而且只有一种情况需要做 rounding，其他情况都是精确的：
+接着就是上面说的：不再有加法进位，而且只有一种情况需要做 rounding，其他情况都是精确的：
 
 ```scala
       when(sumIsZero) {
@@ -1128,7 +1128,7 @@ Case 3:
 
 ### 合并两条路径的结果
 
-这样第三步就不用再做 rounding，直接从两条 path 里选结果即可：
+这样第三步就不用再做 rounding，直接从两条路径里选结果即可：
 
 ```scala
   // Select the far/close result.
@@ -1162,9 +1162,9 @@ Case 3:
 
 ## 第七版：小的时序优化
 
-第七版在第六版上，做了两个小的时序优化：
+第七版在第六版的基础上做了两处小的时序优化：
 
-首先，在判断输入是 subnormal 还是 normal 的时候，由于 zero 是后续单独处理的，而判断 subnormal 又需要同时检查 exp 和 man，这里可以改成只检查 exp，也就是把 subnormal 和 zero 都当成 subnormal 来处理。这样既优化了时序，结果也仍然正确：
+首先，判断输入是 subnormal 还是 normal 时，需要同时检查 exp 和 man；但 zero 后面会单独处理，所以这里可以改成只检查 exp，也就是把 subnormal 和 zero 都当成 subnormal 来处理。这样既改善了时序，结果也仍然正确：
 
 ```scala
       // Use isSubnormalOrZeroA instead of isSubnormalA has better timing: only need to check against exp, not man
@@ -1191,7 +1191,7 @@ Case 3:
       val bothSubnormal = step1.isSubnormalOrZeroA && step1.isSubnormalOrZeroB
 ```
 
-其次，在 close path 里，expDiff <= 1，需要根据 expDiff 是 0 还是 1 决定 X 的尾数左移一位还是不动。之前的做法是，比较 expDiff 是否等于 0，但实际上，因为它只有两种可能，只比较最低位就可以了：
+其次，在 close path 里，expDiff <= 1，需要根据 expDiff 是 0 还是 1 决定 X 的尾数左移一位还是不动。之前的做法是比较 expDiff 是否等于 0；但它只有两种可能，只比较最低位就够了：
 
 ```scala
       val manXSigned = Mux(
@@ -1205,29 +1205,29 @@ Case 3:
 
 ## 第八版：把移位挪到对 Y 取相反数之前
 
-在 far path 里，之前的做法是：如果做减法，就让 Y 先取相反数再右移，也就是先取反加一，再移位。这个过程的关键路径比较长。其实可以把移位挪到取相反数之前，先右移再取相反数；但这样一来，guard、round、sticky 该怎么算就成了一个问题。
+在 far path 里，之前的做法是：做减法时让 Y 先取相反数再右移，也就是先取反加一，再移位。这个过程的关键路径比较长。其实可以把移位挪到取相反数之前，先右移再取相反数；但这样一来，guard、round、sticky 该怎么算就成了问题。
 
-如果先取相反数再移位，guard/round/sticky 是在相反数的基础上取的；如果先移位，它们就是在原数上取的。所以就要看，取相反数（也就是取反加一）这个操作会怎样影响 guard/round/sticky。
+如果先取相反数再移位，guard/round/sticky 是在相反数的基础上取的；如果先移位，它们则是在原数上取的。所以要分析一下，取相反数（也就是取反加一）会怎样影响 guard/round/sticky。
 
-假设 Y 的尾数最后几位是 abcdefg，其中 abc 是要留下来的，那么 guard bit 就是 d，round bit 就是 e，sticky bit 就是 f 或上 g。
+假设 Y 的尾数最后几位是 abcdefg，其中 abc 要保留下来，那么 guard bit 就是 d，round bit 就是 e，sticky bit 就是 f 或上 g。
 
-接下来要取相反数，那就是先取反再加一，讨论一下各种情况：
+接下来取相反数，也就是先取反再加一，分情况讨论：
 
-1. f 和 g 都等于 0：原来的 sticky bit 是 0，取反后 f 和 g 都变成 1，加一时进位就会传到 round bit 这一位；所以更高位的 guard 和 round 是在取反的基础上再加进位，新的 sticky bit 还是 0
-2. f 和 g 至少有一个是 1：原来的 sticky bit 是 1，取反后 f 和 g 至少有一个是 0，加一的进位不会传到 round bit；新的 sticky bit 一定是 1，guard 和 round 则只是单纯取反
+1. f 和 g 都等于 0：原来的 sticky bit 是 0，取反后 f 和 g 都变成 1，加一的进位就会传到 round bit 这一位；所以更高位的 guard 和 round 要在取反的基础上再加进位，新的 sticky bit 还是 0。
+2. f 和 g 至少有一个是 1：原来的 sticky bit 是 1，取反后 f 和 g 至少有一个是 0，加一的进位不会传到 round bit；新的 sticky bit 一定是 1，guard 和 round 则只是单纯取反。
 
-为了把上面两种情况统一到一起，可以用这种方式来计算通解：把 abcdeS 当成一个整体，去取反和加一，再从结果里提取出要留下来的 abc 的部分、guard、round 和 sticky bit。其中 S 是原来的 sticky bit，也就是 f 或上 g。
+为了把上面两种情况统一起来，可以把 abcdeS 当成一个整体来取反加一，再从结果里提取要留下来的 abc、guard、round 和 sticky bit。其中 S 是原来的 sticky bit，也就是 f 或上 g。
 
 验证一下上面说的两种情况：
 
-1. f 和 g 都等于 0，那么 S 也等于 0，abcdeS 就是 abcde0。取反加一后，abcde 每一位都被取反，最低位的 0 取反后变成 1，加一产生的进位会一直传到 round，必要时继续进位到 guard；这和直接对原数取相反数的结果一致。例如 abcdefg 等于 0b0101000，取反加一后是 0b1011000，产生的进位从 sticky 传播到了 d 这一位，新的 sticky 还是 0；如果用 abcdeS 来计算，那就是 0b010100，取反加一得到 0b101100，两种算法结果一致
-2. f 和 g 至少有一个等于 1，那么 S 等于 1，abcdeS 就是 abcde1。取反加一后，abcde 每一位取反，最低位仍然是 1；此时 guard 和 round 正好都是原来的取反，新的 sticky bit 还是 1，结果也正确；例如 abcdefg 等于 0b0101001，取反加一后是 0b1010111，sticky 等于 1；如果用 abcdeS 来计算，就是 0b010101，取反加一后，就是 0b101011，两种算法结果相同
+1. f 和 g 都等于 0，那么 S 也等于 0，abcdeS 就是 abcde0。取反加一后，abcde 的每一位都被取反，最低位的 0 取反后变成 1，加一产生的进位会一直传到 round，必要时继续进位到 guard；这和直接对原数取相反数的结果一致。例如 abcdefg 等于 0b0101000，取反加一后是 0b1011000，产生的进位从 sticky 传播到了 d 这一位，新的 sticky 还是 0；如果用 abcdeS 来计算，那就是 0b010100，取反加一得到 0b101100，两种算法结果一致。
+2. f 和 g 至少有一个等于 1，那么 S 等于 1，abcdeS 就是 abcde1。取反加一后，abcde 的每一位取反，最低位仍然是 1；此时 guard 和 round 正好是原来的取反，新的 sticky bit 还是 1，结果也正确。例如 abcdefg 等于 0b0101001，取反加一后是 0b1010111，sticky 等于 1；如果用 abcdeS 来计算，就是 0b010101，取反加一后得到 0b101011，两种算法结果相同。
 
-于是通过这种方法，就可以把移位挪到对 Y 取相反数之前，缩短关键路径。
+这样就能把移位挪到取相反数之前，缩短关键路径。
 
-更进一步，还做了一个优化：之前计算 sticky bit 是逐位判断哪些位会参与 OR，这里换成直接用位运算把它们挑出来。如果移位的位数多到整个 Y 的尾数都被移出去，那就直接对 Y 本身 orR；如果移位的位数没有超过 Y 的尾数的宽度，就把 Y 的尾数左移若干位，再取最低的 mBits+1 位，这样就把要参与 sticky bit 的位留了下来，再进行一次 orR。另一种写法是把左移换成算出一个 mask，用 mask 与 Y 的尾数取 AND 再 orR，也可以。
+更进一步，还做了一个优化：之前计算 sticky bit 是逐位判断哪些位参与 OR，现在改成直接用位运算把它们挑出来。如果移位的位数多到整个 Y 的尾数都被移出去，那就直接对 Y 本身做 orR；如果移位的位数没有超过 Y 的尾数的宽度，就把 Y 的尾数左移若干位，再取最低的 mBits+1 位，把要参与 sticky bit 的位留下来，然后再 orR。另一种写法是算出 mask，与 Y 的尾数取 AND 后再 orR，也可以。
 
-下面就是这两个优化的相关代码，注释里也重新推导了这个过程：
+下面是这两个优化的相关代码，注释里也重新推导了一遍：
 
 ```scala
       // Far-path Y alignment without pre-negating Y.
@@ -1337,7 +1337,7 @@ Case 3:
 
 ## 第九版：把 rounding 移动到 Mux 之前
 
-之前的 far path 要处理三种情况：进位、不进位，以及最高位的 1 右移一位。三种情况算完后先选结果，再做 rounding，延迟会比较高。为了优化时序，就把 rounding 逻辑复制三份，分别针对三种情况进行 rounding 和进位处理，然后再根据三种情况选择结果。由于三种情况互斥，可以用 Mux1H 代替一系列的 when/elsewhen/otherwise，实测能带来一定的时序改进。另外，判断三种情况用的是加法器的高位输出，而 rounding 用的是低位输出，这样 rounding 的延迟在一定程度上就可以被隐藏掉。
+之前的 far path 要处理三种情况：进位、不进位，以及最高位的 1 右移一位。原来是三种情况算完后先选结果，再做 rounding，延迟会比较高。为了优化时序，就把 rounding 逻辑复制三份，分别针对三种情况进行 rounding 和进位处理，然后再根据三种情况选择结果。由于三种情况互斥，可以用 Mux1H 代替一系列的 when/elsewhen/otherwise，实测能带来一定的时序改进。另外，判断三种情况用的是加法器的高位输出，而 rounding 用的是低位输出，这样 rounding 的延迟在一定程度上就可以被隐藏掉。
 
 代码：
 
@@ -1440,7 +1440,7 @@ Case 3:
       }
 ```
 
-此外，这个版本也试了上面说的另一种 sticky bit 计算方法：根据移位的尾数算出 mask，把 mask 和 Y 的尾数取 AND 后再 orR。
+此外，这个版本也试了上面提到的另一种 sticky bit 计算方法：根据移位的尾数算出 mask，把 mask 和 Y 的尾数取 AND 后再 orR。
 
 代码：
 
@@ -1468,11 +1468,11 @@ Case 3:
 
 在之前的代码里，先把指数的 bias 去掉，最后计算完再把 bias 加回来，一来一回多花了一些逻辑。但如果简单地把所有指数都带上 bias，会出现新的时序问题：指数不带 bias 的时候，判断溢出就是看 exp 是否大于 bias，而 bias 是 2^(eBits-1)-1，比较起来很容易，只需要看 eBits 这一位是不是 1。指数带上 bias 之后，就要看 exp 是否大于 2*bias，也就是 2^eBits-2；这相当于判断 exp 的 eBits+1 这一位是不是 1，或者 eBits 位全一（2^eBits-1），更费劲一些。一来一回，可能反而得不偿失。
 
-为了解决这个问题，还是用之前的思路：既然有 far path 和 close path，每个 path 里又分多个 case，那就对每个 case 分别判断 overflow，最后再选结果；这些判断可以和其他计算并行，延迟就能被隐藏。而且有些 case 根本不可能溢出，还能再简化。
+为了解决这个问题，还是用之前的思路：既然有 far path 和 close path，每条路径里又分多个 case，那就对每个 case 分别判断 overflow，最后再选结果；这些判断可以和其他计算并行，延迟就能被隐藏。而且有些 case 根本不可能溢出，还能再简化。
 
 ### 直接存储带 bias 的指数
 
-这就是第十版的改动，首先，直接存带 bias 的指数：
+这就是第十版的改动：首先，直接存带 bias 的指数：
 
 ```scala
   val step1 = prefix("step1") {
@@ -1633,7 +1633,7 @@ Case 3:
 
 ### close path
 
-close path 里只有减法，不可能出现 overflow，所以 overflow 只可能来自 far path：
+close path 只有减法，不会产生 overflow，所以 overflow 只可能来自 far path：
 
 ```scala
       // The close path is subtraction and cannot overflow.
@@ -1646,17 +1646,17 @@ close path 里只有减法，不可能出现 overflow，所以 overflow 只可�
 
 在之前的代码里，为了做 rounding，要先从被舍去的位算出 round 和 sticky bit，再根据 rounding mode 决定是否给尾数加一。这个加一在关键路径上，延迟比较高，有没有办法避开它呢？
 
-回想一下，要把一个数四舍五入到整数该怎么做：给它加上 0.5，再向下取整。原来小数部分小于 0.5 就舍去，等于或超过 0.5 就进一。二进制浮点能不能也这样做呢？
+回想一下，要把一个数四舍五入到整数该怎么做：给它加上 0.5，再向下取整。小数部分小于 0.5 就舍去，等于或超过 0.5 就进一。二进制浮点能不能也这样做呢？
 
 答案是可以的。把尾数和 round、sticky 拼在一起，再加上一个数；加多少要看具体情况：
 
-- 对于 round toward positive：正数时，给 Cat(man, round, sticky) 加上 0b11，再去掉和的最低两位。只要 round 或 sticky 至少有一个 1，就会进位；如果两者都是 0，加了 0b11 也不会进位，man 不变。负数时加 0b00，无论 round 和 sticky 是什么都舍去
-- 对于 round toward negative：和 round toward positive 类似，只是负数时加 0b11，正数时加 0b00
-- 对于 round toward zero：加 0b00，舍去 round 和 sticky
-- 对于 round to nearest, ties away（四舍五入）：加 0b10。round 是 0 时不会进位，round 是 1 时就会进位
-- 对于 round to nearest, ties to even：同样加 0b10，但还要保证 tie 时取偶。分两种情况：如果 man 的最低位是 0 且刚好是 tie（round = 1 且 sticky = 0），加 0b10 会产生进位，但这个进位不会传播到更高位，把最低位强制设成 0 即可；如果 man 的最低位是 1 且出现 tie，加 0b10 产生的进位会使 man 变成偶数。所以只要先加 0b10，再在 tie 的情况下把 man 的最低位强制设为 0
+- 对于 round toward positive：正数时，给 Cat(man, round, sticky) 加上 0b11，再去掉和的最低两位。只要 round 或 sticky 至少有一个 1，就会进位；如果两者都是 0，加了 0b11 也不会进位，man 不变。负数时加 0b00，无论 round 和 sticky 是什么都舍去。
+- 对于 round toward negative：和 round toward positive 类似，只是负数时加 0b11，正数时加 0b00。
+- 对于 round toward zero：加 0b00，舍去 round 和 sticky。
+- 对于 round to nearest, ties away（四舍五入）：加 0b10。round 是 0 时不会进位，round 是 1 时就会进位。
+- 对于 round to nearest, ties to even：同样加 0b10，但还要保证 tie 时取偶。分两种情况：如果 man 的最低位是 0 且刚好是 tie（round = 1 且 sticky = 0），加 0b10 产生的进位只会加到 man 的最低位，不会继续向上传播，这时把最低位强制设成 0 即可；如果 man 的最低位是 1 且出现 tie，加 0b10 产生的进位会使 man 变成偶数。所以只要先加 0b10，再在 tie 的情况下把 man 的最低位强制设为 0。
 
-接下来看代码改动。首先是 far path：它保留的是 guard、round 和 sticky 三位，原理和上面一样，只不过加的数改成了对应的 0b111 和 0b100：
+接下来看代码改动。首先是 far path：它保留了 guard、round 和 sticky 三位，原理和上面一样，只不过加的数改成了对应的 0b111 和 0b100：
 
 ```scala
       // Rounding injection constant in the candidate's low G/R/S bits.
@@ -1681,7 +1681,7 @@ close path 里只有减法，不可能出现 overflow，所以 overflow 只可�
       }
 ```
 
-于是 rounding 就变成直接在 man 上加 injection，再特殊处理一下 RNE 的 tie：
+于是 rounding 就变成直接在 man 上加 injection，再单独处理一下 RNE 的 tie：
 
 ```scala
         val roundBit = man(2)
@@ -1697,7 +1697,7 @@ close path 里只有减法，不可能出现 overflow，所以 overflow 只可�
         val carry = roundedWide(fmt.mBits + 4)
 ```
 
-另一边，close path 就更简单了：它只有 round bit，sticky bit 总是零，那么 injection 就只能是 0 或者 1：
+另一边，close path 就更简单了：它只有 round bit，sticky bit 总是零，所以 injection 只能是 0 或者 1：
 
 ```scala
       // The close path's single rounding case has one guard bit and no lower
@@ -1739,13 +1739,13 @@ close path 里只有减法，不可能出现 overflow，所以 overflow 只可�
 | fp32 Latency (ns) | 0.98 | 0.86 | 0.81 | 0.80 | 0.78 | 0.73 | 0.72 |
 | fp32 Area (um^2)  | 303  | 317  | 295  | 274  | 317  | 331  | 289  |
 
-能看出来，在功能一致的前提下，V5 到 V11 的延迟整体还是在下降，有时也会付出一定的面积代价，甚至一些格式下还可能出现延迟的反弹。不同格式下，各版本面积和延迟的变化也不太一样，还有优化空间。当然，这只是当前设定（工艺库、频率）下的结论；换个工艺库，结论可能就完全不同。这里主要展示优化延迟的思路。
+能看出来，在功能一致的前提下，V5 到 V11 的延迟整体上还是在下降，有时也要付出一定的面积代价，某些格式下甚至还会出现延迟反弹。不同格式下，各版本面积和延迟的变化也不太一样，还有优化空间。当然，这只是当前设定（工艺库、频率）下的结论；换个工艺库，结论可能就完全不同。这里主要展示的是优化延迟的思路。
 
-实际上，这里还没有做 leading zero anticipation，也就是在 close path，直接根据两个尾数预测结果的 leading zero count，这也是一个常见的浮点加法单元的优化。
+实际上，这里还没有做 leading zero anticipation，也就是在 close path 里直接根据两个尾数预测结果的前导零个数。这也是浮点加法单元常见的优化之一。
 
 ## 小结
 
-到这里，这篇《动手写一个 FPU（2）》就结束了。经过十一个版本的迭代，写出了一个符合 IEEE 754 标准的浮点加法单元。浮点加法的难点主要在于 dual path 的设计，以及分别针对 far path 和 close path 优化时要做的各种取舍。希望这篇博客能帮你弄明白计算机里的浮点运算到底是怎么实现的。
+到这里，这篇《动手写一个 FPU（2）》就结束了。经过十一个版本的迭代，写出了一个符合 IEEE 754 标准的浮点加法单元。浮点加法的难点主要在于 dual path 的设计，以及分别针对 far path 和 close path 优化时要做出的各种取舍。希望这篇博客能帮你弄明白计算机里的浮点运算到底是怎么实现的。
 
 ## 参考
 

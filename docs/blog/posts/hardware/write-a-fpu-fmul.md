@@ -11,11 +11,11 @@ categories:
 
 ## 前言
 
-最近研究了各种浮点计算硬件（[链接 1](https://jia.je/kb/hardware/nvidia_tensor_core.html)，[链接 2](https://jia.je/kb/hardware/fp_rounding.html)，[链接 3](https://jia.je/kb/hardware/gpgpu.html)），但发现自己对 FPU 到底做了哪些事、硬件具体又是怎么实现和优化的，并不十分清楚。所以决定自己动手写一个 FPU，从无到有，再进行优化。
+最近研究了一些浮点计算硬件（[链接 1](https://jia.je/kb/hardware/nvidia_tensor_core.html)，[链接 2](https://jia.je/kb/hardware/fp_rounding.html)，[链接 3](https://jia.je/kb/hardware/gpgpu.html)），却发现自己对 FPU 到底做了哪些事、硬件具体又是如何实现和优化的，并不十分清楚。于是决定自己动手写一个 FPU，从无到有，再一步步优化。
 
 <!-- more -->
 
-这个系列第一篇的目标是：实现一个符合 IEEE 754 标准的浮点乘法单元。
+这个系列第一篇的目标，是实现一个符合 IEEE 754 标准的浮点乘法单元。
 
 同系列的三篇博客：
 
@@ -25,7 +25,7 @@ categories:
 
 ## IEEE 754
 
-先快速回顾一下 IEEE 754 如何规定浮点格式和运算。这里只讨论二进制浮点，不涉及十进制浮点。浮点数由三个部分组成：sign、exponent 和 mantissa（官方称呼是 significand；这里统一用 mantissa，缩写为 man，以免与 sign 混淆）。常见的几种浮点格式，各字段的位数见下（Sign-Exp-Man，均指字段位数）：
+先快速回顾一下 IEEE 754 对浮点格式和运算的规定。这里只讨论二进制浮点，不涉及十进制浮点。浮点数由三个部分组成：sign、exponent 和 mantissa（标准里的叫法是 significand；这里统一用 mantissa，缩写为 man，以免与 sign 混淆）。常见浮点格式各字段的位数如下（Sign-Exp-Man，均指字段位数）：
 
 - FP64: 1-11-52
 - FP32: 1-8-23
@@ -33,38 +33,38 @@ categories:
 - FP16: 1-5-10
 - BF16: 1-8-7
 
-Exponent 采用移码，Bias 等于 `2^(eBits-1) - 1`。比如 FP32 的 Bias 就是 `2^7 - 1 = 127`。
+Exponent 采用移码，Bias 等于 `2^(eBits-1) - 1`。以 FP32 为例，Bias 就是 `2^7 - 1 = 127`。
 
 浮点数分为如下五类：
 
-- Zero：Exp 和 Man 全为零，有正零和负零
-- Normal：Exp 在 `[1, 2^eBits - 2]`，减去 Bias 后对应的实际指数在 `[2 - 2^(eBits - 1), 2^(eBits - 1) - 1]`，比如 FP32 的实际 Exp 范围就是 `[-126, 127]`；Man 有隐含的一，即 `1.Man * 2^Exp`
-- Subnormal：Exp 字段全为零，但实际表示的 Exp 是 `2 - 2^(eBits - 1)`，也就是 Normal 范围里最小的 Exp（FP32 为 -126）；Man 没有隐含的一，即 `0.Man * 2^Exp`
-- Infinity：Exp 为全一，即 `2^eBits - 1`，且 Man 全零，有正无穷和负无穷
-- NaN：Exp 为全一，即 `2^eBits - 1`，且 Man 非零，分 quiet NaN 和 signaling NaN
+- Zero：Exp 和 Man 全为零，有正零和负零。
+- Normal：Exp 在 `[1, 2^eBits - 2]` 内，减去 Bias 后对应的实际指数在 `[2 - 2^(eBits - 1), 2^(eBits - 1) - 1]` 内，比如 FP32 的实际指数范围就是 `[-126, 127]`；Man 带有隐含的前导 1，即 `1.Man * 2^Exp`。
+- Subnormal：Exp 字段全为零，但实际表示的 Exp 是 `2 - 2^(eBits - 1)`，也就是 Normal 范围内最小的 Exp（FP32 为 -126）；Man 没有隐含的前导 1，即 `0.Man * 2^Exp`。
+- Infinity：Exp 为全一，即 `2^eBits - 1`，且 Man 全零，有正无穷和负无穷。
+- NaN：Exp 为全一，即 `2^eBits - 1`，且 Man 非零，分为 quiet NaN 和 signaling NaN。
 
-计算时，先按无限精度求出结果，再 round 到目标格式能表示的浮点数上。rounding mode 有这几种：
+计算时，先按无限精度求出结果，再舍入到目标格式能表示的浮点数上。rounding mode 有以下几种：
 
-- roundTiesToEven：round 到最近的浮点数；如果到两个浮点数的距离相同，就选 mantissa 为偶数的那一个
-- roundTiesToAway：round 到最近的浮点数；如果到两个浮点数的距离相同，就选 mantissa 更大的那一个
-- roundTowardPositive：向正无穷方向 round
-- roundTowardNegative：向负无穷方向 round
-- roundTowardZero：向零 round
+- roundTiesToEven：舍入到最近的浮点数；如果到两个浮点数的距离相同，就选 mantissa 为偶数的那一个。
+- roundTiesToAway：舍入到最近的浮点数；如果到两个浮点数的距离相同，就选 mantissa 更大的那一个。
+- roundTowardPositive：向正无穷方向舍入。
+- roundTowardNegative：向负无穷方向舍入。
+- roundTowardZero：向零舍入。
 
 对于二进制浮点，roundTiesToAway 可以不实现，其余四种都必须实现。
 
 运算时还会产生五种 exception flag：
 
-- invalid：运算不合法
-- division by zero：除零
-- overflow：结果太大，无法用 normal 表示
-- underflow：结果太小，无法用 normal 表示（一般也把这个条件称为 tiny），并且无法精确表示
-- inexact：结果无法精确表示，也就是说出现了误差；出现 overflow 时也算
+- invalid：运算不合法。
+- division by zero：除零。
+- overflow：结果太大，无法用 normal 表示。
+- underflow：结果太小，无法用 normal 表示（一般也把这个条件称为 tiny），并且无法精确表示。
+- inexact：结果无法精确表示，也就是说出现了误差；出现 overflow 时也算。
 
-其中，underflow 的判定因为历史原因有两种不同的做法（即 tininess before/after rounding）：
+其中，由于历史原因，underflow 的判定有两种不同的做法（即 tininess before/after rounding）：
 
-- 在 rounding 之前判定（ARM/PowerPC/SPARC）：看 rounding 之前结果的量级，决定是否产生 underflow
-- 在 rounding 之后判定（x86/RISC-V/MIPS/LoongArch）：先把结果 round 到目标格式，再看舍入后的结果是否落在 normal 范围之外
+- 在舍入之前判定（ARM/PowerPC/SPARC）：看舍入之前结果的量级，决定是否产生 underflow。
+- 在舍入之后判定（x86/RISC-V/MIPS/LoongArch）：先把结果舍入到目标格式，再看舍入后的结果是否落在 normal 范围之外。
 
 两种做法在一些边界情况下会给出不同的结果。
 
@@ -81,11 +81,11 @@ x 1.bbbbbbb x 2^expB
  cc.cccccccccccccc x 2^(expA+expB)
 ```
 
-可见，就是把带隐含 1 的尾数相乘，再把指数相加。但这样得到的结果还不能直接存下来，有两个问题。
+可见，乘法就是把带有隐含前导 1 的尾数相乘，再把指数相加。但这样得到的结果还不能直接存下来，原因有两个。
 
 首先，小数点前可能有一位（比如 1.0 x 1.1 = 1.1），也可能有两位（比如 1.1 x 1.1 = 10.01）；如果是后者，重新规格化时还得整体右移一位，同时指数加一。
 
-其次，尾数太长，超出目标格式能保存的范围，必须舍入。舍入时，要先根据乘积的情况，确定最低位应该保留到哪一位：
+其次，尾数太长，超出了目标格式能保存的范围，必须舍入。舍入之前，要先根据乘积的情况，确定最低位应该保留到哪一位：
 
 ```
 Case 1:
@@ -99,27 +99,27 @@ normalize to ->
         ^12345678
 ```
 
-用 `^` 标出的是结果尾数的最低位。两种情况被舍掉的位数不同：第一种情况小数点前没有进位，舍去最低 7 位；第二种情况小数点前出现了进位，舍去最低 8 位。
+图中用 `^` 标出的是结果尾数的最低位。两种情况下被舍掉的位数不同：第一种情况小数点前没有进位，舍去最低 7 位；第二种情况小数点前出现了进位，舍去最低 8 位。
 
-为什么被舍掉的是哪几位这么重要？回忆一下 rounding mode，看看实现它们需要做哪些判断：
+为什么具体舍掉的是哪几位这么重要？回忆一下 rounding mode，看看要实现它们需要做哪些判断：
 
-- round toward zero：最简单的模式，直接把多余的位截掉，不需要看被舍去的部分是多少
-- round toward positive/negative：这两种比较简单，只需要看被舍去的部分是否为零。以 round toward positive 为例：如果被舍去的部分全为零，说明结果精确，尾数不变；如果非零，说明结果介于两个相邻浮点数之间，此时要根据结果的符号位决定尾数是否加一，即正数加一，负数不变
+- round toward zero：最简单的模式，直接把多余的位截掉，不需要看被舍去的部分是多少。
+- round toward positive/negative：这两种比较简单，只需要看被舍去的部分是否为零。以 round toward positive 为例：如果被舍去的部分全为零，说明结果精确，尾数不变；如果非零，说明结果介于两个相邻浮点数之间，此时要根据结果的符号位决定尾数是否加一，即正数加一，负数不变。
 - round to nearest, ties to even/away：这两种最复杂，需要区分三种情况：
-    - 比 1/2 小：以 Case 1 被舍去的 7 位 `ccccccc` 为例，就是要小于 `0b1000000`，此时尾数不变
-    - 比 1/2 大：以 Case 1 被舍去的 7 位 `ccccccc` 为例，就是要大于 `0b1000000`，此时尾数加一
-    - 刚好等于 1/2：以 Case 1 被舍去的 7 位 `ccccccc` 为例，就是要恰好等于 `0b1000000`；此时舍入到 even（让 `^` 指向的那一位变成 0）或 away（尾数加一）
+    - 比 1/2 小：以 Case 1 被舍去的 7 位 `ccccccc` 为例，也就是小于 `0b1000000`，此时尾数不变。
+    - 比 1/2 大：以 Case 1 被舍去的 7 位 `ccccccc` 为例，也就是大于 `0b1000000`，此时尾数加一。
+    - 刚好等于 1/2：以 Case 1 被舍去的 7 位 `ccccccc` 为例，也就是恰好等于 `0b1000000`；此时舍入到 even（让 `^` 指向的那一位变成 0）或 away（尾数加一）。
 
-所以核心是：先看被舍去部分的最高位，判断它小于还是大于等于 1/2；再看其余位是否全为零，从而判断是否恰好等于 1/2。两个 Case 被舍去的部分不同，需要判断的位也就不同。
+所以核心是：先看被舍去部分的最高位，判断它是否小于 1/2；若最高位为 1，再看其余位是否全为零，从而区分恰好等于 1/2 和大于 1/2。两个 Case 被舍去的部分不同，需要判断的位也就不同。
 
 ## 第一版：仅支持 normal 浮点和 round toward zero
 
-接下来用 Chisel 语言编写第一版浮点乘法单元。这一版非常简单：只接受 normal 范围的输入，假设结果仍在 normal 范围内，只实现 round toward zero 模式，也不计算 flags。要做的事情是：
+接下来用 Chisel 编写第一版浮点乘法单元。这一版非常简单：只接受 normal 范围的输入，假设结果也落在 normal 范围内，只实现 round toward zero 模式，也不计算 flags。需要做的事情是：
 
-1. 解析输入信号，拆分出 sign、exp 和 man
-2. 从 exp 中减去 bias，还原出实际指数；补回 man 隐含的 1；对两个尾数求积，同时计算 exp 之和
-3. 根据乘法是否产生进位，判断属于 Case 1 还是 Case 2，取出结果尾数对应的那一段
-4. 把结果重新打包成 sign、exp 和 man 格式
+1. 解析输入信号，拆分出 sign、exp 和 man。
+2. 从 exp 中减去 bias，还原出实际指数；补回 man 隐含的前导 1；对两个尾数求积，同时计算 exp 之和。
+3. 根据乘法是否产生进位，判断属于 Case 1 还是 Case 2，取出结果尾数对应的那一段。
+4. 把结果重新打包成 sign、exp 和 man 格式。
 
 先来看第一部分：解析输入，恢复 exp 和 man。
 
@@ -220,7 +220,7 @@ object FloatFmt {
   }
 ```
 
-接下来要区分两种 Case：先看乘积的最高位（第 `2 * mBits + 1` 位）判断是否产生进位，再把紧跟在最高位 1 后面的 mBits 位取出来作为结果尾数，指数也做相应调整。由于采用 round toward zero (RTZ)，不需要关心被舍去的部分是多少。
+接下来要区分两种 Case：先看乘积的最高位（第 `2 * mBits + 1` 位）判断是否产生进位，再把紧跟在最高位 1 后面的 mBits 位取出作为结果尾数，指数也做相应调整。由于采用 round toward zero (RTZ)，不需要关心被舍去的部分是多少。
 
 ```scala
   val step3 = prefix("step3") {
@@ -286,33 +286,33 @@ object FloatFmt {
 
 ### Round bit 和 sticky bit
 
-接下来进入第二版：在第一版的基础上，增加 rounding mode 支持。
+接下来进入第二版：在第一版的基础上增加 rounding mode 支持。
 
-前面提到，为了实现 rounding，需要判断被舍去的部分等于零、小于 1/2、恰好等于 1/2，还是大于 1/2（在 1/2 和 1 之间）。一个简单的做法是，直接拿被舍去的部分和 0、1/2 对应的值做比较。以上面 bf16 的 Case 1 为例，被舍去的是 7 位 `ccccccc`，比较的结果就是：
+前面提到，为了实现舍入，需要判断被舍去的部分等于零、小于 1/2、恰好等于 1/2，还是大于 1/2（在 1/2 和 1 之间）。一个简单的做法是，直接拿被舍去的部分和 0、1/2 对应的值做比较。以上面 bf16 的 Case 1 为例，被舍去的是 7 位 `ccccccc`，比较结果就是：
 
 - 等于零：`ccccccc == 0b0000000`
 - 小于 1/2：`ccccccc < 0b1000000`
 - 恰好等于 1/2：`ccccccc == 0b1000000`
 - 在 1/2 到 1 之间：`ccccccc > 0b1000000`
 
-这样做当然可行，但有一个更巧妙的做法，后面会逐渐看到它的好处。具体来说，定义 round bit 为被舍去部分的最高位（对应 1/2），定义 sticky bit 为其余被舍去位的按位或（对应 1/4、1/8 等）。重新审视上面的几个判断条件，就可以简化为：
+这样做当然可行，但有更巧妙的做法，后面会逐渐看到它的好处。具体来说，定义 round bit 为被舍去部分的最高位（对应 1/2），定义 sticky bit 为其余被舍去位的按位或（对应 1/4、1/8 等）。重新审视上面的几个判断条件，就可以简化为：
 
 - 等于零：`ccccccc == 0b0000000`，等价于 `!roundBit && !stickyBit`，即最高位和其余位都是 0
 - 小于 1/2：`ccccccc < 0b1000000`，等价于 `!roundBit`，即最高位是 0
 - 恰好等于 1/2：`ccccccc == 0b1000000`，等价于 `roundBit && !stickyBit`，即最高位是 1，且其余位都是 0
 - 在 1/2 到 1 之间：`ccccccc > 0b1000000`，等价于 `roundBit && stickyBit`，即最高位是 1，且其余位至少有一个 1
 
-有了 round bit 和 sticky bit，再结合尾数的最低位 lsb 和符号位 sign，就可以给出各种 rounding mode 下尾数是否要加一的判断：
+有了 round bit 和 sticky bit，再结合尾数的最低位 lsb 和符号位 sign，就可以得到各种 rounding mode 下尾数是否要加一的判断：
 
-1. round toward negative：如果 sign 是 1（负数），在被舍去的部分非零时加一；如果 sign 是 0（正数），尾数不变；合起来就是 `signBit && (roundBit || stickyBit)`
-2. round toward positive：如果 sign 是 0（正数），在被舍去的部分非零时加一；如果 sign 是 1（负数），尾数不变；合起来就是 `!signBit && (roundBit || stickyBit)`
-3. round toward zero：尾数不变，即 `false`
-4. round to nearest, ties to away：如果小于 1/2，尾数不变；如果大于或等于 1/2，尾数加一；合起来就是 `roundBit`
-5. round to nearest, ties to even：如果小于 1/2，尾数不变；如果等于 1/2，在 lsb 是 1 时加一；如果大于 1/2，尾数加一；合起来就是 `roundBit && (stickyBit || lsb)`
+1. round toward negative：如果 sign 是 1（负数），在被舍去的部分非零时加一；如果 sign 是 0（正数），尾数不变；合起来就是 `signBit && (roundBit || stickyBit)`。
+2. round toward positive：如果 sign 是 0（正数），在被舍去的部分非零时加一；如果 sign 是 1（负数），尾数不变；合起来就是 `!signBit && (roundBit || stickyBit)`。
+3. round toward zero：尾数不变，即 `false`。
+4. round to nearest, ties to away：如果小于 1/2，尾数不变；如果大于或等于 1/2，尾数加一；合起来就是 `roundBit`。
+5. round to nearest, ties to even：如果小于 1/2，尾数不变；如果等于 1/2，在 lsb 是 1 时加一；如果大于 1/2，尾数加一；合起来就是 `roundBit && (stickyBit || lsb)`。
 
 ### 计算 rounding
 
-封装一下，就得到了下面的代码：
+把它封装成一个函数，就得到了下面的代码：
 
 ```scala
   /** Decide whether to add one to the truncated mantissa.
@@ -388,7 +388,7 @@ object FloatFmt {
 
 ### 在第一版基础上修改
 
-有了这个函数之后，就可以改造第一版浮点乘法单元了。先看第三步：原有的第三步只根据进位情况截取结果尾数；现在还需要计算被舍去部分的 round bit 和 sticky bit：
+有了这个函数之后，就可以改造第一版的浮点乘法单元了。先看第三步：原来只根据进位情况截取结果尾数，现在还需要计算被舍去部分的 round bit 和 sticky bit：
 
 ```scala
   val step3 = prefix("step3") {
@@ -429,7 +429,7 @@ object FloatFmt {
   }
 ```
 
-接着新增第四步：用上面实现的 rounding logic 函数，判断尾数是否需要加一：
+接着新增第四步：用上面实现的舍入判断函数，判断尾数是否需要加一：
 
 ```scala
   val step4 = prefix("step4") {
@@ -457,7 +457,7 @@ object FloatFmt {
  10.0000000
 ```
 
-发生进位时，指数还需要再加一。最终的第五步：
+发生进位时，指数还需要再加一。最终的第五步如下：
 
 ```scala
   val step5 = prefix("step5") {
@@ -501,13 +501,13 @@ object FloatFmt {
   }
 ```
 
-这样，第二版就完成了：在第一版的基础上，支持了全部五种 rounding mode。
+这样，第二版就完成了：它在第一版的基础上支持了全部五种 rounding mode。
 
 ## 第三版：给第二版增加 subnormal 支持
 
 ### 识别 subnormal 输入
 
-前两个版本都只支持 normal 浮点数。第三版引入 subnormal 支持。subnormal 的特点是 exp 固定为 eMin，也就是 1 - bias，尾数没有隐含的一，而是 `0.Man`。为了支持 subnormal，首先要检测输入的类型：
+前两个版本都只支持 normal 浮点数，第三版引入 subnormal 支持。subnormal 的特点是 exp 固定为 eMin，也就是 1 - bias，尾数没有隐含的前导 1，而是 `0.Man`。为了支持 subnormal，首先要检测输入的类型：
 
 ```scala
   /** Classify a value from its (exponent, mantissa) fields.
@@ -528,11 +528,11 @@ object FloatFmt {
   }
 ```
 
-考虑到后面还要支持 zero、infinity 和 NaN，这里就顺带把它们也检测了。有了这些检测，就能知道哪些输入是 subnormal。
+考虑到后面还要支持 zero、infinity 和 NaN，这里就顺带把它们一并检测了。有了这些检测，就能知道哪些输入是 subnormal。
 
 ### 规格化 subnormal 输入
 
-接下来，想想怎么处理 subnormal。已有的代码都是按带隐含 1 的 normal 处理的，1 在最高位，这样后面判断是否进位时只有两种可能。如果直接让 normal 乘 subnormal，那么乘积里最高位的 1 可能出现在很多位置。这里给一个简单的做法：把 subnormal 转成 `1.xxx` 的形式，也就是找到最高的 1，把它左移对齐到最高位，同时调整指数。需要注意的是，这样得到的指数可能超出 eBits 位能表示的范围，需要多加一位来表示。
+接下来想想怎么处理 subnormal。已有的代码都假设 normal 的尾数带有隐含的前导 1，也就是最高位固定为 1，因此后续判断进位时只有两种情况。但如果是 normal 乘 subnormal，乘积里最高位的 1 可能出现在很多位置。这里先用一个简单的做法：把 subnormal 转成 `1.xxx` 的形式，也就是找到最高的 1，把它左移对齐到最高位，同时调整指数。需要注意的是，这样得到的指数可能超出 eBits 位能表示的范围，需要多加一位来表示。
 
 改写第二版的 step1 代码：
 
@@ -610,7 +610,7 @@ object FloatFmt {
   }
 ```
 
-同理，step2 和 step3 里指数的位宽也要相应加宽到 eBits+2，以容纳更大范围的指数之和：
+同理，step2 和 step3 中指数的位宽也要相应加宽到 eBits + 2，以容纳范围更大的指数之和：
 
 ```scala
   val step2 = prefix("step2") {
@@ -674,12 +674,12 @@ object FloatFmt {
 
 ### 处理 subnormal 输出
 
-接下来是比较复杂的一部分：输入的 subnormal 已经被规格化成 exp 范围更大的 normal 参与计算，但最终的结果可能落到 normal 范围以下，这时还要转成 subnormal 或者 zero。这里分两种情况：
+接下来是比较复杂的一部分：输入的 subnormal 已经规格化成 exp 范围更大的 normal 参与计算，但最终结果仍可能落到 normal 范围以下，这时还要转成 subnormal 或者 zero。这里分两种情况：
 
-1. 第一种情况，exp 小于 eMin（即 1 - bias）：此时结果无法再用 normal 表示，必须转成 subnormal。要做的是，计算 eMin 与乘积指数之差，也就是尾数需要右移多少位才能把指数降到 eMin；右移后会多舍去一些尾数，因此要更新 round bit 和 sticky bit：新的 round bit 对应新的 1/2，新的 sticky bit 则是在上一轮的基础上，把这次被舍去的位（包括之前的 round bit）都或（OR）起来
-2. 第二种情况，exp 大于或等于 eMin，此时可以继续用 normal 表示
+1. 第一种情况：exp 小于 eMin（即 1 - bias）。此时结果无法再用 normal 表示，必须转成 subnormal。为此要计算 eMin 与乘积指数之差，也就是尾数需要右移多少位才能把指数降到 eMin；右移后会多舍去一些尾数，因此要更新 round bit 和 sticky bit：新的 round bit 对应新的 1/2，新的 sticky bit 则是在上一轮的基础上，把这次被舍去的位（包括之前的 round bit）一并或（OR）起来。
+2. 第二种情况：exp 大于或等于 eMin。此时可以继续用 normal 表示。
 
-这就体现出 round bit 和 sticky bit 的好处了：可以直接在之前算出的 round bit 和 sticky bit 基础上推出新的值。假如把所有情况都考虑进去，把每一步被舍去的尾数都存下来，需要的位数可能很多：比如两个输入数都很小，规格化后的 exp 都只有 `1 - bias - mBits`，那么乘积的 exp 只有 `2 - 2 * bias - 2 * mBits`；要把它恢复到 `1 - bias`，需要右移 `2 * mBits + bias - 1` 位，被舍去的尾数会非常长。与其全部存下来再或（OR），不如在右移的同时就把被舍去的位或（OR）起来。
+这就体现出 round bit 和 sticky bit 的好处了：可以直接在之前算出的 round bit 和 sticky bit 基础上推出新的值。假如把所有情况都考虑进去，把每一步被舍去的尾数都存下来，需要的位数可能很多。比如两个输入数都很小，规格化后的 exp 都只有 `1 - bias - mBits`，那么乘积的 exp 只有 `2 - 2 * bias - 2 * mBits`；要把它恢复到 `1 - bias`，需要右移 `2 * mBits + bias - 1` 位，被舍去的尾数会非常长。与其全部存下来再或（OR），不如在右移的同时就把被舍去的位或（OR）起来。
 
 这就是第三版设计的第四步：
 
@@ -741,7 +741,7 @@ object FloatFmt {
   }
 ```
 
-第五步，用新算出的 round bit、sticky bit 和 lsb 来计算 rounding：
+第五步，用新算出的 round bit、sticky bit 和 lsb 来决定如何舍入：
 
 ```scala
   val step5 = prefix("step5") {
@@ -760,7 +760,7 @@ object FloatFmt {
   }
 ```
 
-第六步和之前一样：尾数加一，然后调整指数。前面第四步里，subnormal 的 exp 会被设为 `0 - bias`，最后写回时加上 bias 正好是 0，也就是 subnormal 的指数表示；如果尾数加一恰好把它从 subnormal 加成了 normal，那么 exp 加一后正好是 eMin，不需要额外处理：
+第六步和之前一样：尾数加一，然后调整指数。第四步里，subnormal 的 exp 会被设为 `0 - bias`，最后写回时加上 bias 正好是 0，也就是 subnormal 的指数字段；如果尾数加一恰好把它从 subnormal 加成了 normal，那么 exp 加一后正好是 eMin，不需要额外处理：
 
 ```
   0.1111111 x 2^eMin
@@ -823,27 +823,27 @@ object FloatFmt {
   }
 ```
 
-至此，浮点乘法单元的主要逻辑已经完成：支持 normal/subnormal 的输入和输出，以及全部五种 rounding mode。
+至此，浮点乘法单元的主要逻辑已经完成，支持 normal/subnormal 的输入和输出，以及全部五种 rounding mode。
 
 ## 第四版：给第三版增加 zero/infinity/NaN 支持
 
 ### 特殊输入
 
-接下来，第四版增加 zero、infinity 和 NaN 支持。之前的代码里已经判断了输入的类型，要做的事情就是加一些额外的判断，把几种特殊情况处理一下：
+接下来，第四版增加 zero、infinity 和 NaN 支持。之前的代码已经判断过输入的类型，现在只需要再加一些判断，把这几种特殊情况处理掉：
 
-1. 涉及 NaN 的计算，结果都是 qNaN（quiet NaN）
-2. 0 乘以无穷，也是 qNaN
-3. normal/subnormal/无穷乘以无穷，还是无穷
-4. normal/subnormal/零乘以零，还是零
+1. 涉及 NaN 的计算，结果都是 qNaN（quiet NaN）。
+2. 0 乘以无穷，也是 qNaN。
+3. normal/subnormal/无穷乘以无穷，还是无穷。
+4. normal/subnormal/零乘以零，还是零。
 
 ### 溢出处理
 
-还要处理乘法过程中 exp 超出 eMax 的情况（也就是 biased exponent 超过 `2 * bias`），第三版只处理了 subnormal。做法也很简单：如果 rounding 之后的 exp 大于 eMax，说明结果已经超过最大可表示的 normal 数 maxFinite（biased exponent 为 `2 * bias`，man 全一），此时要根据 rounding mode 和结果符号决定最终值：
+第三版只处理了 subnormal，这里还要处理乘法过程中 exp 超出 eMax 的情况（也就是 biased exponent 超过 `2 * bias`）。做法同样简单：如果舍入之后的 exp 大于 eMax，说明结果已经超过最大可表示的 normal 数 maxFinite（biased exponent 为 `2 * bias`，man 全一）。此时要根据 rounding mode 和结果符号决定最终值：
 
-- round to nearest, ties to even/away：结果都是 infinity
-- round toward positive：结果为正时，最终结果是 infinity；结果为负时，是 -maxFinite
-- round toward negative：结果为正时，最终结果是 maxFinite；结果为负时，是 -infinity
-- round toward zero：正负结果都是 maxFinite
+- round to nearest, ties to even/away：结果都是 infinity。
+- round toward positive：结果为正时，最终结果是 infinity；结果为负时，是 -maxFinite。
+- round toward negative：结果为正时，最终结果是 maxFinite；结果为负时，是 -infinity。
+- round toward zero：正负结果都是 maxFinite。
 
 做好这些处理即可：
 
@@ -1002,23 +1002,23 @@ object FloatFmt {
   }
 ```
 
-到这里，浮点乘法单元已经基本完成：支持所有输入/输出类型和全部 rounding mode，只差 exception flag 的计算。当然，一些浮点乘法单元还会做 NaN 的 payload propagation，这里就不做了，统一用 canonical qNaN。
+到这里，浮点乘法单元已经基本完成：支持所有输入/输出类型和全部 rounding mode，只差 exception flag 的计算。当然，有些浮点乘法单元还会做 NaN 的 payload propagation，这里就不做了，统一输出 canonical qNaN。
 
 ## 第五版：给第四版增加 exception flag 支持
 
 ### underflow 的判定
 
-第五版补上最后一块功能：计算 exception flag。浮点乘法里几种 exception flag 的计算方式如下：
+第五版补上最后一块功能：计算 exception flag。浮点乘法中各类 exception flag 的判定方式如下：
 
-- invalid：运算不合法，在 0 乘以无穷或者出现 sNaN 时设置 invalid
-- division by zero：除零，浮点乘法不会出现
-- overflow：结果太大，无法用 normal 表示，也就是 rounding 后的 exp 超出了 eMax
+- invalid：运算不合法；在 0 乘以无穷或者出现 sNaN 时设置。
+- division by zero：除零，浮点乘法不会出现。
+- overflow：结果太大，无法用 normal 表示，也就是舍入后的 exp 超出了 eMax。
 - underflow：结果太小，无法用 normal 表示，并且无法精确表示，这个比较复杂：
-    - 对于 before rounding，实现起来比较简单，就在 rounding 之前，判断一下 exp，如果 exp 小于 eMin，且 inexact，就设置 underflow
-    - 对于 after rounding，实现起来比较复杂：标准要求按 normal 的精度（指数范围无界）来做 rounding，再判断结果是否 tiny，所以需要重新做一次 rounding，看看考虑 rounding 之后，exp 是否还小于 eMin 且 inexact
-- inexact：结果无法精确表示，也就是说出现了误差，那就看 round bit 和 sticky bit，以及是否 overflow
+    - 对于 before rounding，实现起来比较简单：在舍入之前判断 exp，如果 exp 小于 eMin 且结果 inexact，就设置 underflow。
+    - 对于 after rounding，实现起来比较复杂：标准要求按 normal 的精度（指数范围无界）来做舍入，再判断结果是否 tiny，所以需要重新做一次舍入，看看舍入之后 exp 是否还小于 eMin 且 inexact。
+- inexact：结果无法精确表示，也就是说出现了误差，需要看 round bit、sticky bit，以及是否 overflow。
 
-先来看第一个问题：什么时候 before rounding 和 after rounding 会出现不同的结果？例如，计算结果是 `1.11111111 x 2^(eMin - 1)`，以 round toward positive 为例：对于 before rounding，直接看它的 exp 小于 eMin，此时还满足 inexact，会直接设置 underflow：
+先来看第一个问题：什么时候 before rounding 和 after rounding 会给出不同的结果？例如，计算结果是 `1.11111111 x 2^(eMin - 1)`，以 round toward positive 为例：对于 before rounding，它的 exp 小于 eMin，且结果 inexact，因此会直接设置 underflow：
 
 ```
 1.11111111 x 2^(eMin-1)
@@ -1030,9 +1030,9 @@ inexact: round == 1
 
 R 代表 round bit。
 
-如果是 after rounding，同样以 round toward positive 为例，这个数会 round 到 `1.0 x 2^eMin`，exp 等于 eMin，不会设置 underflow，和 before rounding 的结论就不同了。
+如果是 after rounding，同样以 round toward positive 为例，这个数会舍入到 `1.0 x 2^eMin`，exp 等于 eMin，不会设置 underflow，与 before rounding 的结论不同。
 
-接下来是第二个问题：after rounding 模式下，可以直接用计算结果的 exp 和 eMin 比较吗？也不行，下面是一个反例 `1.111111101 x 2^(eMin-1)`：
+接下来是第二个问题：after rounding 模式下，可以直接拿计算结果的 exp 和 eMin 比较吗？也不行。下面是一个反例 `1.111111101 x 2^(eMin-1)`：
 
 ```
 1.111111101 x 2^(eMin-1)
@@ -1041,7 +1041,7 @@ R 代表 round bit。
 round to nearest, ties to even: +0
 ```
 
-标准规定，判断 underflow 时要按 normal 的精度、在指数范围无界的条件下做 rounding：此时结果仍然是 `1.1111111 x 2^(eMin-1)`（小于 2^eMin），所以会设置 underflow。但如果直接看最终结果，情况就不一样了：结果属于 subnormal 范围，转成 subnormal 时会 round 到 `1.0 x 2^eMin`：
+标准规定，判断 underflow 时要按 normal 的精度、在指数范围无界的条件下做舍入：此时结果仍然是 `1.1111111 x 2^(eMin-1)`（小于 2^eMin），所以会设置 underflow。但如果直接看最终结果，情况就不一样了：结果属于 subnormal 范围，转成 subnormal 时会舍入到 `1.0 x 2^eMin`：
 
 ```
 0.1111111101 x 2^eMin
@@ -1050,13 +1050,13 @@ round to nearest, ties to even: +0
 round to nearest, ties to even: +1
 ```
 
-就是这个 1 bit 之差，导致了在 after rounding 模式下，为了计算 underflow，需要按 normal 精度重新做一次 rounding，而不能直接借用最终的结果；好在可以直接复用第三步算出来的 round 和 sticky bit。
+正是这 1 bit 之差，导致 after rounding 模式下计算 underflow 时，需要按 normal 精度重新舍入一次，而不能直接借用最终结果；好在可以直接复用第三步算出来的 round bit 和 sticky bit。
 
 ### 计算 exception flags
 
 下面给出相关代码：
 
-首先是 invalid：在出现零乘以 infinity 或者 sNaN 时设置，其他情况保持前面设置的默认值 false：
+首先是 invalid：在 0 乘以无穷或者出现 sNaN 时设置 invalid，其他情况保持前面设置的默认值 false：
 
 ```scala
       when(step1.isZeroA) {
@@ -1078,7 +1078,7 @@ round to nearest, ties to even: +1
 
 division by zero 恒为 false。
 
-overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFinite：
+overflow 在 exp 大于 eMax 时设置，无论结果是否舍入到了 maxFinite：
 
 ```scala
       when(expMulAdjAfterPlus > fmt.eMax.S) {
@@ -1086,7 +1086,7 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
       }
 ```
 
-接着是 underflow，首先看 before rounding 模式下的处理，很简单，就看 exp 和 eMin 的大小关系：
+接着是 underflow。先看 before rounding 模式下的处理，很简单，只需看 exp 和 eMin 的大小关系：
 
 ```scala
       // Set for every exact product below 2^eMin.
@@ -1100,7 +1100,7 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
       }
 ```
 
-接下来是 after rounding 的处理。如果 exp 小于 eMin - 1，无论怎么 round 都不可能到达 normal 范围，直接设置 tiny；如果 exp 大于 eMin - 1，则一定不 tiny；只有当 exp 恰好等于 eMin - 1、且尾数全一时，才可能因进位跨进 normal 范围，这时要按 normal 精度重新 round 一次（直接用 step3 的结果，也就是按 subnormal 重新对齐之前的值）：
+接下来是 after rounding 的处理。如果 exp 小于 eMin - 1，无论怎么舍入都不可能到达 normal 范围，直接设置 tiny；如果 exp 大于 eMin - 1，则一定不 tiny；只有当 exp 恰好等于 eMin - 1 且尾数全一时，才可能因进位跨进 normal 范围。这时要按 normal 精度重新舍入一次（直接用 step3 的结果，也就是按 subnormal 重新对齐之前的值）：
 
 ```scala
       // Tininess after rounding.
@@ -1151,7 +1151,7 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
           io.flags.inexact := step4.roundBitAfterShift || step4.stickyBitAfterShift || io.flags.overflow
 ```
 
-最后，把两种情况合起来得到 underflow：
+最后，把两种判定方式结合起来，就得到了 underflow：
 
 ```scala
           // IEEE 754 raises underflow only for a tiny result that is also
@@ -1163,34 +1163,34 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
           }
 ```
 
-这样，就得到了第五版的浮点乘法单元：功能已经全部实现，只是在面积和时序上还没做任何优化。
+这样，就得到了第五版的浮点乘法单元：功能已经全部实现，只是面积和时序上还没做任何优化。
 
-在 [ASAP7](https://github.com/The-OpenROAD-Project/asap7) TT、2GHz 目标下，评估了第五版浮点乘法单元做 FP32 乘法时的面积和延迟（纯组合逻辑，不考虑 pipeline）：
+在 [ASAP7](https://github.com/The-OpenROAD-Project/asap7) 的 TT 工艺角、2 GHz 目标频率下，评估了第五版浮点乘法单元做 FP32 乘法时的面积和延迟（纯组合逻辑，不考虑 pipeline）：
 
 - 面积：432 um^2
 - 延迟：1.16 ns
 
 那么，这个延迟主要来自哪里？关键路径是：
 
-1. 统计 subnormal 输入的 leading zero，并左移
-2. (mBits+1) x (mBits+1) 位的乘法器
-3. 重新归一化，乘法结果向右移动
-4. 计算 rounding，得到最终结果
+1. 统计 subnormal 输入的 leading zero，并左移。
+2. (mBits+1) x (mBits+1) 位的乘法器。
+3. 重新规格化，把乘法结果向右移动。
+4. 计算舍入，得到最终结果。
 
 开源实现 [fudian](https://github.com/OpenXiangShan/fudian/blob/pipeline/src/main/scala/fudian/FMUL.scala) 里有几个优化思路值得借鉴：
 
-1. 统计 subnormal 输入的 leading zero，但并不左移，直接把两个尾数送进 (mBits+1) x (mBits+1) 的乘法器
-2. 没有直接用 Chisel 的 `*`，而是自己实现了 Booth + CSA 乘法器
-3. 由于第一步没有对齐，就需要在乘积里重新对齐，但此时可以直接用第一步的 leading zero 统计结果来推算左移的位数，不需要重新对乘法结果求 leading zero 个数
-4. 这里还用到了一个 trick：各种浮点格式下，subnormal 乘以 subnormal 的结果，都远小于最小的 subnormal，最终结果只能是零或者最小的 subnormal，所以这种情况可以单独处理；那么，至少有一个输入是 normal，这样就可以简化很多
+1. 统计 subnormal 输入的 leading zero，但并不左移，直接把两个尾数送进 (mBits+1) x (mBits+1) 的乘法器。
+2. 没有直接用 Chisel 的 `*`，而是自己实现了 Booth + CSA 乘法器。
+3. 由于第一步没有对齐尾数，乘积需要在后面重新对齐；但此时可以直接用第一步的 leading zero 统计结果推算左移位数，不需要重新对乘法结果求 leading zero 个数。
+4. 这里还用到了一个 trick：各种浮点格式下，subnormal 乘以 subnormal 的结果都远小于最小的 subnormal，最终只能是零或者最小的 subnormal，因此这种情况可以单独处理。这样一来，剩下的情况至少有一个输入是 normal，可以简化很多。
 
 这样，就把 leading zero 统计从关键路径上去掉了，从串行变成了并行。
 
 ## 第六版：把 leading zero 计数从第五版的关键路径拿走
 
-接下来做这个优化：乘法之前不把 subnormal 规格化，只记录 leading zero count；算出乘积后，再对乘积左移。这样 leading zero count 的逻辑就不在关键路径上，可以和乘法并行。
+接下来做这个优化：乘法之前不把 subnormal 规格化，只记录 leading zero count；算出乘积后，再对乘积左移。这样，leading zero count 的逻辑就不在关键路径上，可以和乘法并行。
 
-先看第一步的改动：去掉规格化步骤，只保留 leading zero count。根据上面的讨论，subnormal x subnormal 的结果太小，实际只需要考虑 normal x subnormal，因此只做一次 leading zero count，谁是 subnormal 就数谁：
+先看第一步的改动：去掉规格化步骤，只保留 leading zero count。根据上面的讨论，subnormal x subnormal 的结果太小，实际只需要考虑 normal x subnormal，因此只做一次 leading zero count，哪个是 subnormal 就数哪个：
 
 ```scala
   val step1 = prefix("step1") {
@@ -1253,7 +1253,7 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
   }
 ```
 
-接着看第二步：此时乘积还没有规格化，指数的位数只需要 eBits + 1 位：
+接着看第二步：此时乘积还没有规格化，指数只需要 eBits + 1 位：
 
 ```scala
   val step2 = prefix("step2") {
@@ -1269,7 +1269,7 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
   }
 ```
 
-第三步，结合前两步的结果：当输入至少有一个是 subnormal 时，把乘积左移，同时调整 exp，这样乘积又回到了上面讨论的两种 case：
+第三步，结合前两步的结果：当输入至少有一个是 subnormal 时，把乘积左移并调整 exp，这样乘积又回到了上面讨论的两种 Case：
 
 ```scala
   val step3 = prefix("step3") {
@@ -1347,7 +1347,7 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
 
 ## 第七版：把指数范围判断逻辑提前到 Mux 之前
 
-为了优化时序，把第四步里「指数是否落在 subnormal 范围」（`outputSubnormal`）的判断和右移位数（`rightShift`）提前到第三步：先对两种情况分别做范围比较，再用 Mux 选出结果，从而把比较挪到 Mux 前面，缩短关键路径：
+为了优化时序，把第四步里「指数是否落在 subnormal 范围」（`outputSubnormal`）的判断和右移位数（`rightShift`）提前到第三步：先对两种情况分别做范围比较，再用 Mux 选出结果，这样就把比较挪到了 Mux 前面，缩短了关键路径：
 
 ```scala
   val step3 = prefix("step3") {
@@ -1508,9 +1508,9 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
 
 ## 第八版：减少指数的 bias 计算
 
-前七个版本里，指数都被还原成不带 bias 的实际值：开头先减去一个 bias，最后输出时再加回来。这样一来一回会多花一些延迟。第八版让中间的指数也带 bias：这样输出时就不用再加 bias，只需在两个指数求和时减去一个 bias，并把中间各种指数的比较和计算按带 bias 的约定调整一下即可。
+前七个版本里，指数都被还原成不带 bias 的实际值：开头先减去一个 bias，最后输出时再加回来。这样一来一回会多花一些延迟。第八版让中间的指数也带 bias：输出时就不用再加 bias，只需在求两个指数之和时减去一个 bias，再把中间各种指数的比较和计算按带 bias 的约定调整一下即可。
 
-第一步计算带 bias 的指数，这里要特判 subnormal：为了优化时序，考虑到 subnormal 的 exp 字段是 0，但实际 biased exponent 是 1，可以直接把 Mux 换成一个加法；同时因为 zero 最后会单独判断，这里只需要看 exp 字段是否为 0，不用再根据 man 区分 subnormal 和 zero：
+第一步计算带 bias 的指数，这里要特判 subnormal：为了优化时序，既然 subnormal 的 exp 字段是 0，而实际 biased exponent 是 1，可以直接把 Mux 换成一个加法；同时因为 zero 最后会单独判断，这里只需要看 exp 字段是否为 0，不必再根据 man 区分 subnormal 和 zero：
 
 ```scala
       // Biased exponent of the operand: its exponent field, except that a
@@ -1523,16 +1523,16 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
       val expBBiased = expB + isSubnormalOrZeroB
 ```
 
-一个类似的优化是：normal 的 mantissa 需要补上隐含的 1，那就干脆把「不是 subnormal/zero」这个信号放到最高位：
+一个类似的优化是：normal 的 mantissa 需要补上隐含的前导 1，那干脆把「不是 subnormal/zero」这个信号放到最高位：
 
 ```scala
       val manAActual = Cat(!isSubnormalOrZeroA, manA)
       val manBActual = Cat(!isSubnormalOrZeroB, manB)
 ```
 
-这样就免去了加法和 mux。
+这样就省去了加法和 Mux。
 
-接下来在第二步里，计算指数之和时，先把两个带 bias 的指数相加，再减去 bias：
+接下来第二步计算指数之和时，先把两个带 bias 的指数相加，再减去 bias：
 
 ```scala
       // Biased product exponent.  Both biased exponents are eBits wide;
@@ -1558,9 +1558,9 @@ overflow 在 exp 比 eMax 大的时候设置，无论是否 round 到了 maxFini
 
 ### 为什么可以只右移一次
 
-第八版为了处理 normal 乘以 subnormal：因为 subnormal 的 mantissa 开头有 leading zero，normal x subnormal 的乘积开头也会有；为了和 normal x normal 一起处理，就先统计 subnormal 的 leading zero count，再把乘积左移，把乘积开头的 1 对齐到 normal x normal 的位置，这样后续只需判断最高位有没有进位。但如果乘积结果是 subnormal，后面还要再右移一次。这样左移和右移都在关键路径上，能不能去掉左移、只保留一次右移呢？
+第八版为了统一处理 normal x normal 和 normal x subnormal，做了这样的处理：subnormal 的 mantissa 开头有 leading zero，normal x subnormal 的乘积开头也会有 leading zero；为此先统计 subnormal 的 leading zero count，再把乘积左移，将乘积开头的 1 对齐到 normal x normal 时的位置，这样后续只需判断最高位有没有进位。但如果乘积结果落在 subnormal 范围，后面还要再右移一次。于是左移和右移都在关键路径上。能不能去掉左移、只保留一次右移呢？
 
-答案是可以的。之前的左移只是为了统一两种情况、方便判断进位；其实在已知 subnormal 的 leading zero count 时，可以直接找到进位所在的位置，也能算出对应的乘积指数，从而判断结果是 normal 还是 subnormal。这样，算出最终结果只需要一次右移，就能同时处理进位/不进位、结果是 normal/subnormal 的各种情况。
+答案是可以的。之前的左移只是为了统一两种情况、方便判断进位；其实只要知道 subnormal 的 leading zero count，就可以直接找到进位所在的位置，也能算出对应的乘积指数，从而判断结果是 normal 还是 subnormal。这样，算出最终结果只需要一次右移，就能同时处理有无进位、结果是 normal 还是 subnormal 等各种情况。
 
 下面来看几个例子，首先回顾一下 normal x normal 乘积的两种情况，用 `^` 标出的是结果尾数的最低位：
 
@@ -1580,7 +1580,7 @@ normalize to ->
         ^12345678
 ```
 
-对于 normal x normal，进位的位置总是固定的，就在 `2 * mBits + 1` 这一位上，根据进位判断尾数截取到哪一段、指数是否要加一。对于 normal x subnormal，进位的位置要根据 subnormal 的 leading zero count 决定；假设 leading zero count 等于 1（只数 mantissa 部分的零，隐含的 0 不算）：
+对于 normal x normal，进位总是看固定的 `2 * mBits + 1` 位，再根据进位判断尾数截取到哪一段、指数是否要加一。对于 normal x subnormal，进位的位置要根据 subnormal 的 leading zero count 决定。假设 leading zero count 等于 1（只数 mantissa 部分的零，隐含的 0 不算）：
 
 ```
   1.aaaaaaa x 2^expA
@@ -1600,12 +1600,12 @@ normalize to ->
         ^123456
 ```
 
-在 leading zero count 等于 1 的时候，进位在 `2 * mBits - 1` 这一位上；推广一下，进位就在 `2 * mBits - leadingZeroCount` 上，其中 `leadingZeroCount` 就是 subnormal 的 mantissa 开头零的个数。由于从第八版开始，中间状态保存的都是带 bias 的 exponent，记 expABiased=expA+bias，expBBiased=expB+bias，那么乘积的指数就是 expABiased+expBBiased-bias，记这个值为 expMul（同时也等于 expA+expB+bias），下面按这个约定来做指数计算。
+当 leading zero count 等于 1 时，进位在 `2 * mBits - 1` 这一位上；推广一下，进位就在 `2 * mBits - leadingZeroCount` 位上，其中 `leadingZeroCount` 是 subnormal 的 mantissa 开头零的个数。由于从第八版开始，中间状态保存的都是带 bias 的 exponent，记 expABiased=expA+bias、expBBiased=expB+bias，那么乘积的指数就是 expABiased+expBBiased-bias。记这个值为 expMul（它同时也等于 expA+expB+bias），下面按这个约定来做指数计算。
 
-再看指数的变化：如果忽略进位，normal x subnormal 情况下 normalize 后的指数是 expMul-leadingZeroCount-1，normal x normal 情况下是 expMul。即使考虑进位，最多也只会差 1；但为了时序，先不管进位，只判断这个指数落在 normal 还是 subnormal 的指数范围。无论落在哪一边，都能很快算出右移的位数，使右移之后、最终结果不带隐含 1 的 mantissa 落在 [mBits-1:0] 这段位上：
+再看指数的变化：如果忽略进位，normal x subnormal 情况下规格化后的指数是 expMul-leadingZeroCount-1，normal x normal 情况下则是 expMul。即使考虑进位，最多也只会差 1。但为了时序，先不管进位，只判断这个指数落在 normal 还是 subnormal 的指数范围。无论落在哪一边，都能很快算出右移位数，使右移之后最终结果中不带隐含前导 1 的 mantissa 落在 [mBits-1:0] 这段位上：
 
-1. normal x normal 时，设 expMulAfterShift 等于 expMul；normal x subnormal 时，设 expMulAfterShift 等于 expMul-leadingZeroCount-1。也就是说，expMulAfterShift 是不考虑进位、对结果 normalize 后对应的指数
-2. 如果 expMulAfterShift >= 1，说明结果落在 normal 的指数范围（它是 biased exponent），右移位数就是 mBits（normal x normal）或 mBits-leadingZeroCount-1（normal x subnormal），示意如下：
+1. normal x normal 时，设 expMulAfterShift 等于 expMul；normal x subnormal 时，设 expMulAfterShift 等于 expMul-leadingZeroCount-1。也就是说，expMulAfterShift 是暂不考虑进位、将结果规格化后对应的指数。
+2. 如果 expMulAfterShift >= 1，说明结果落在 normal 的指数范围（此时它是 biased exponent），右移位数就是 mBits（normal x normal）或 mBits-leadingZeroCount-1（normal x subnormal），示意如下：
 
 ```
 Case 1 (normal x normal):
@@ -1619,7 +1619,7 @@ right shift by mBits-leadingZeroCount-1=5:
   1.ccccccc
 ```
 
-3. 如果 expMulAfterShift <= 0，就落到了 subnormal 的指数范围。此时右移是为了把指数变回 subnormal 对应的 1-bias（即 eMin）：结果 mantissa 的 LSB 要对应 2^(eMin-mBits)，而原乘积的 LSB 对应 2^(expA+expB-2*mBits)，所以右移位数 = mBits+1-expMul，两种情况都一样：
+3. 如果 expMulAfterShift <= 0，就落到了 subnormal 的指数范围。此时右移是为了把指数变回 subnormal 对应的 1-bias（即 eMin）：结果 mantissa 的 LSB 要对应 2^(eMin-mBits)，而原乘积的 LSB 对应 2^(expA+expB-2*mBits)，所以两种情况下的右移位数都是 mBits+1-expMul：
 
 ```
 1.cccccccccccccc x 2^(expA+expB)
@@ -1628,19 +1628,19 @@ LSB (^) is 2^(expA+expB-2*mBits), to make LSB equals to 2^(eMin-mBits).
 Right shift by (eMin-mBits)-(expA+expB-2*mBits) = 1 - bias + mBits - expA - expB = 1 + mBits - expMul
 ```
 
-可见，无论是 normal x normal 还是 normal x subnormal，都只需要一次右移就能把最终需要的 mantissa 留下来，不再需要左移。
+可见，无论是 normal x normal 还是 normal x subnormal，都只需要一次右移就能留下最终需要的 mantissa，不再需要左移。
 
-接下来要处理进位。刚才一边根据 leading zero count 直接去乘积里找进位，另一边又先忽略进位、直接算右移位数，但最终还是要处理进位的。其实不复杂：进位时 mantissa 要整体右移一位、进而右边多舍去一位，而右移时这些位并没有被丢弃、都还在移出来的结果里，所以只需多加一个 Mux 截取进位时的 mantissa，再相应处理 round/sticky 位和指数即可。
+接下来要处理进位。前面一边根据 leading zero count 直接去乘积里找进位，另一边又先忽略进位、直接算右移位数，但最终还是要处理进位。其实不复杂：进位时 mantissa 要整体右移一位，右边也就多舍去一位；而右移时这些位并没有真正丢掉，都还在移出来的结果里。所以只需多加一个 Mux，在进位时把 mantissa 的截取位置挪高一位，再相应处理 round/sticky 位和指数即可。
 
-这里还有一个遗留问题：划分 normal/subnormal 范围时没有考虑进位，所以范围可能划错。唯一可能出错的情况，是指数刚好等于 eMin-1、进位后又变成了 normal，这种情况需要特殊处理。
+这里还有一个遗留问题：划分 normal/subnormal 范围时没有考虑进位，所以范围可能划错。唯一可能出错的情况，是指数刚好等于 eMin-1，进位后又变成了 normal，这种情况需要特殊处理。
 
-再讲讲 round/sticky 位处理的一个 trick。之前的代码都是根据右移位数逐位判断 round 和 sticky。对于 round，有一种更省事的做法：给要右移的数在低位补一位 0，整体右移后，最低位自然就是 round bit。对于 sticky，之前的做法是对原数逐位判断是否会被舍去，再做 orR 规约；更快的做法是，根据右移位数把原数左移，让所有被舍去的位都堆到高位，再对这部分做 orR 规约，时序会比逐位判断好一些。
+再来讲一个处理 round/sticky 位的 trick。之前的代码都是根据右移位数逐位判断 round 和 sticky。对于 round bit，有一种更省事的做法：给要右移的数在低位补一位 0，整体右移后，最低位自然就是 round bit。对于 sticky，之前的做法是对原数逐位判断是否会被舍去，再做 orR 规约；更快的做法是，根据右移位数把原数左移，让所有被舍去的位都堆到高位，再对这部分做 orR 规约，时序会比逐位判断好一些。
 
 和之前一样，也要针对进位与不进位两种情况分别计算 round/sticky；还要为 tininess after rounding 的计算准备一份 round/sticky。这里不再赘述，具体推导见下面的代码注释。
 
 ### 代码实现
 
-接下来看代码，首先是计算 leading zero count 部分，这里为了统一 normal x normal 和 normal x subnormal 情况，直接计算了 leading zero count+1，这样在 normal x normal 的情况下设为零，可以简化后续的逻辑：
+接下来看代码。首先是计算 leading zero count 的部分：为了统一 normal x normal 和 normal x subnormal 两种情况，这里直接计算 leading zero count+1，并在 normal x normal 时将其设为 0，以简化后续逻辑：
 
 ```scala
       // manLeftShift is the number of left shifts needed to move the highest
@@ -1723,7 +1723,7 @@ Right shift by (eMin-mBits)-(expA+expB-2*mBits) = 1 - bias + mBits - expA - expB
       )
 ```
 
-接下来进行右移，这里用到了前面提到的 round bit trick：先在低位补零，整体右移后再取出 round bit。由于这里还要支持 tininess after rounding 的计算，需要多补一位用于算 tiny：
+接下来进行右移。这里用到了前面提到的 round bit trick：先在低位补零，整体右移后再取出 round bit。由于还要支持 tininess after rounding 的计算，需要多补一位用于算 tiny：
 
 ```scala
       // The single right shift.  Two zero bits hang below the product so that
@@ -1743,7 +1743,7 @@ Right shift by (eMin-mBits)-(expA+expB-2*mBits) = 1 - bias + mBits - expA - expB
       val shifted = Cat(step2.mul, 0.U(2.W)) >> step3.rightShift
 ```
 
-之前提到，计算进位的时候，直接根据 subnormal 的 leading zero count 来找对应的位置：
+之前提到，计算进位时可以直接根据 subnormal 的 leading zero count 找到对应位置：
 
 ```scala
       // carry: set when the product is in [2, 4) rather than [1, 2).  That is
@@ -1769,7 +1769,7 @@ Right shift by (eMin-mBits)-(expA+expB-2*mBits) = 1 - bias + mBits - expA - expB
       }
 ```
 
-这里没有用上面算出来的 manLeftShift，而是直接复制了一份 leading zero count 逻辑。有了这些信息，就可以根据是否进位决定从哪里取 mantissa、怎么算 round bit 和 sticky bit，这里用到了上面说的 trick：
+这里没有复用上面算出来的 manLeftShift，而是直接复制了一份 leading zero count 逻辑。有了这些信息，就可以根据是否进位决定从哪里取 mantissa、怎么算 round bit 和 sticky bit，这里用到了上面说的 trick：
 
 ```scala
       // Set when the carry moves the mantissa one bit up.  The boundary shift
@@ -1822,7 +1822,7 @@ Right shift by (eMin-mBits)-(expA+expB-2*mBits) = 1 - bias + mBits - expA - expB
         )
 ```
 
-其余还有一些 tininess 相关的处理，这里就不把代码列出来了。
+其余还有一些与 tininess 相关的处理，这里就不列出代码了。
 
 以 fp32 为例，第九版比第八版又快了 0.14 ns。
 
@@ -1841,11 +1841,11 @@ Right shift by (eMin-mBits)-(expA+expB-2*mBits) = 1 - bias + mBits - expA - expB
 | fp32 Latency (ns) | 1.16 | 1.02 | 0.98 | 0.94 | 0.80 |
 | fp32 Area (um^2)  | 432  | 435  | 439  | 439  | 441  |
 
-能看出来，功能一致的前提下，V5 到 V9 的延迟在稳步下降，有时也会付出一定的面积代价。不同格式下，各版本面积和延迟的变化也不太一样，还有优化空间。当然，这只是当前设定（工艺库、频率）下的结论；换个工艺库，结论可能就完全不同。这里主要展示优化延迟的思路。
+能看出来，在功能一致的前提下，V5 到 V9 的延迟稳步下降，有时也会付出一定的面积代价。不同格式下，各版本面积和延迟的变化也不太一样，还有优化空间。当然，这只是当前设定（工艺库、频率）下的结论；换个工艺库，结论可能完全不同。这里主要展示的是优化延迟的思路。
 
 ## 小结
 
-到这里，这篇《动手写一个 FPU（1）》就结束了。经过九个版本的迭代，写出了一个符合 IEEE 754 的浮点乘法单元。浮点乘法单元算是 FPU 里比较简单的部件，但各种 corner case 和时序优化还是有不少坑。希望这篇博客能帮你弄明白计算机里的浮点运算到底是怎么实现的。
+到这里，这篇《动手写一个 FPU（1）》就结束了。经过九个版本的迭代，最终写出了一个符合 IEEE 754 标准的浮点乘法单元。浮点乘法单元算是 FPU 里比较简单的部件，但各种 corner case 和时序优化还是有不少坑。希望这篇博客能帮你弄明白计算机里的浮点运算到底是怎么实现的。
 
 ## 参考
 
