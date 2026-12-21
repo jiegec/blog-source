@@ -107,16 +107,16 @@ def draw_radix2_z_ranges():
 
 
 def draw_radix4_z_ranges():
-    """Draw valid radix-4 digits and the asymmetric integer thresholds."""
-    b = np.linspace(1.0, 2.0, 301)
-    left = b <= 1.5
-    right = b > 1.5
+    """Draw radix-4 valid digits and the 6-bit rounded-midpoint selector."""
+    # Coordinates use the LSB unit 2^mBits for the plot.  For radix-4 we
+    # define W = 2^(mBits-1) = 0.5 * 2^mBits; z-hat is a multiple of W.
+    b = np.linspace(1.0, 2.0, 301)       # B / 2^mBits
     fig, (ax_valid, ax_choose) = plt.subplots(
-        1, 2, figsize=(15.8, 6.4), dpi=180,
+        1, 2, figsize=(16.8, 6.8), dpi=180,
         layout="constrained", sharey=False,
     )
 
-    # Left: z = 4s_j lies in [-4B, 4B).
+    # Left: actual z = 4s_j lies in [-4B, 4B), in units of 2^mBits.
     ax_valid.fill_between(b, 4 * b, 8.15, color="0.90", zorder=0)
     ax_valid.fill_between(b, -10.15, -4 * b, color="0.90", zorder=0)
 
@@ -149,90 +149,80 @@ def draw_radix4_z_ranges():
     for k in range(-4, 5):
         ax_valid.plot(b, k * b, color="0.25", linewidth=1.0, zorder=2)
 
-    # Right: thresholds are still integer multiples of W.  Since e >= 0,
-    # the negative half is shifted down by W relative to the z thresholds.
-    def band(mask, low, high, color):
-        ax_choose.fill_between(
-            b[mask], low(b)[mask], high(b)[mask],
-            color=color, alpha=0.82, zorder=1,
-        )
-    ones = np.ones_like(b)
-    all_b = np.ones_like(b, dtype=bool)
-    # Draw in increasing digit order: at a shared threshold the left-closed
-    # interval belongs to the larger digit.
-    band(left, lambda x: -4 * x - 2, lambda x: -3 * ones, "#4575b4")    # -3
-    band(right, lambda x: -4 * x - 2, lambda x: -4 * ones, "#4575b4")   # -3
-    band(left, lambda x: -3 * ones, lambda x: -2 * ones, "#74add1")     # -2
-    band(right, lambda x: -4 * ones, lambda x: -2 * ones, "#74add1")    # -2
-    band(all_b, lambda x: -2 * ones, lambda x: -1 * ones, "#abd9e9")    # -1
-    band(all_b, lambda x: -ones, lambda x: np.zeros_like(x), "#ffffbf")  # 0
-    band(all_b, lambda x: np.zeros_like(x), lambda x: 2 * ones, "#fdae61")  # +1
-    band(left, lambda x: 2 * ones, lambda x: 3 * ones, "#f46d43")       # +2
-    band(right, lambda x: 2 * ones, lambda x: 4 * ones, "#f46d43")      # +2
-    band(left, lambda x: 3 * ones, lambda x: 4 * x, "#d73027")          # +3
-    band(right, lambda x: 4 * ones, lambda x: 4 * x, "#d73027")         # +3
+    # Right: z-hat in units of 2^mBits.  W = 0.5 * 2^mBits, and
+    # 0 <= z - z-hat < 2W.  For each quarter of B/W in [2,4) we choose
+    # integer thresholds on z-hat that guarantee a correct quotient digit
+    # for every B in that quarter.
+    ax_choose.fill_between(b, 4 * b, 8.15, color="0.90", zorder=0)
+    ax_choose.fill_between(b, -10.15, -4 * b - 1, color="0.90", zorder=0)
 
-    # Integer/threshold boundaries.
-    for y in (0, 2, -1, -2):
-        ax_choose.axhline(y, color="0.25", linewidth=1.0, zorder=2)
-    ax_choose.plot([1.0, 1.5], [3, 3], color="0.25", linewidth=1.0, zorder=2)
-    ax_choose.plot([1.5, 2.0], [4, 4], color="0.25", linewidth=1.0, zorder=2)
-    ax_choose.plot([1.5, 1.5], [3, 4], color="0.25", linewidth=1.0, zorder=2)
-    ax_choose.plot([1.0, 1.5], [-3, -3], color="0.25", linewidth=1.0, zorder=2)
-    ax_choose.plot([1.5, 2.0], [-4, -4], color="0.25", linewidth=1.0, zorder=2)
-    ax_choose.plot([1.5, 1.5], [-3, -4], color="0.25", linewidth=1.0, zorder=2)
-    ax_choose.plot(b, -4 * b - 2, color="0.25", linewidth=1.0, zorder=2)
-    ax_choose.axvline(1.5, color="0.45", linewidth=1.0, linestyle=":", zorder=2)
+    masks = [b <= 1.25, (b > 1.25) & (b <= 1.5), b > 1.5]
+    # Lower boundary of q=-2,-1,0,1,2,3 in each B range, in units of 2^mBits.
+    starts = [
+        [-3.0, -2.0, -1.0, 0.5, 1.5, 2.5],
+        [-3.5, -2.5, -1.0, 0.5, 2.0, 3.0],
+        [-4.5, -3.0, -1.0, 0.5, 2.5, 4.0],
+    ]
+    colors = ["#4575b4", "#74add1", "#abd9e9", "#ffffbf",
+              "#fdae61", "#f46d43", "#d73027"]
+    for mask, lows in zip(masks, starts):
+        x = b[mask]
+        edges = [-4 * x - 1]
+        edges += [np.full_like(x, low) for low in lows]
+        edges += [4 * x]
+        for i, color in enumerate(colors):
+            ax_choose.fill_between(x, edges[i], edges[i + 1],
+                                   color=color, alpha=0.82, zorder=1)
+
+    # Dark threshold lines: six horizontal runs per B range, connected by
+    # vertical steps at the range boundaries.
+    for i in range(6):
+        previous = None
+        for mask, lows in zip(masks, starts):
+            x = b[mask]
+            ax_choose.plot(x, np.full_like(x, lows[i]),
+                           color="0.25", linewidth=1.0, zorder=2)
+            if previous is not None:
+                ax_choose.plot([x[0], x[0]], [previous, lows[i]],
+                               color="0.25", linewidth=1.0, zorder=2)
+            previous = lows[i]
+    ax_choose.plot(b, 4 * b, color="0.25", linewidth=1.0, zorder=2)
+    ax_choose.plot(b, -4 * b - 1, color="0.25", linewidth=1.0, zorder=2)
 
     # Faintly repeat the validity-range boundaries from the left panel.
-    ax_choose.fill_between(b, 4 * b, 8.15, color="0.90", zorder=0)
-    ax_choose.fill_between(b, -10.15, -4 * b - 2, color="0.90", zorder=0)
     for k in range(-4, 5):
-        ax_choose.plot(b, k * b, color="0.35", linewidth=0.8, alpha=0.4,
+        ax_choose.plot(b, k * b, color="0.35", linewidth=0.8, alpha=0.35,
                        zorder=2.5)
 
-    labels_left = [
-        (3.5, "3"), (2.5, "2"), (1.0, "1"), (-0.5, "0"),
-        (-1.5, "-1"), (-2.5, "-2"), (-3.5, "-3"),
+    choose_labels = [
+        (1.375, -5.0, "-3"), (1.375, -3.0, "-2"),
+        (1.375, -1.75, "-1"), (1.375, -0.25, "0"),
+        (1.375, 1.25, "1"), (1.375, 2.5, "2"),
+        (1.375, 4.25, "3"),
     ]
-    for y, digit in labels_left:
+    for x, y, digit in choose_labels:
         ax_choose.text(
-            1.20, y, rf"Choose ${digit}$", fontsize=10.0, fontweight="bold",
+            x, y, rf"Choose ${digit}$", fontsize=9.5, fontweight="bold",
             ha="center", va="center", zorder=4,
             bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.72},
         )
-    ax_choose.text(
-        1.78, 5.5, r"Choose $3$", fontsize=10.0, fontweight="bold",
-        ha="center", va="center", zorder=4,
-        bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.72},
-    )
-    ax_choose.text(
-        1.78, -6.5, r"Choose $-3$", fontsize=10.0, fontweight="bold",
-        ha="center", va="center", zorder=4,
-        bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.72},
-    )
-    ax_choose.text(
-        1.50, 7.55, r"$B=\frac{3}{2}W$", fontsize=9.5,
-        ha="center", va="center",
-        bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.75},
-    )
 
     ax_valid.text(
         1.04, 6.75, "Infeasible\n($z\\geq 4B$)", fontsize=9,
         color="0.35", ha="left", va="center",
     )
     ax_valid.text(
-        1.04, -6.75, "Infeasible\n($z\\leq -4B$)", fontsize=9,
+        1.04, -8.6, "Infeasible\n($z\\leq -4B$)", fontsize=9,
         color="0.35", ha="left", va="center",
     )
 
     w = r"2^{mBits}"
     for ax in (ax_valid, ax_choose):
         ax.set_xlim(0.985, 2.01)
-        ax.set_xticks([1.0, 1.5, 2.0])
+        ax.set_xticks([1.0, 1.25, 1.5, 1.75, 2.0])
         ax.set_xticklabels([
-            rf"$1\times{w}$",
-            rf"$\frac{{3}}{{2}}\times{w}$",
+            rf"$1\times{w}$", rf"$\frac{{5}}{{4}}\times{w}$",
+            rf"$\frac{{3}}{{2}}\times{w}$", rf"$\frac{{7}}{{4}}\times{w}$",
             rf"$2\times{w}$",
         ])
         ax.set_xlabel(r"$B$")
@@ -247,47 +237,61 @@ def draw_radix4_z_ranges():
     ax_valid.set_yticklabels([
         r"$0$" if y == 0 else rf"${y}\times{w}$" for y in valid_yticks
     ], fontsize=8.0)
-    choice_yticks = list(range(-10, 9))
-    ax_choose.set_yticks(choice_yticks)
-    ax_choose.set_yticklabels([
-        r"$0$" if y == 0 else rf"${y}\times{w}$" for y in choice_yticks
-    ], fontsize=8.0)
-    ax_choose.tick_params(axis="y", length=3, pad=3)
     ax_valid.set_ylabel(r"$z=4s_j$")
-    ax_choose.set_ylabel(r"$\hat z$ (estimate)", fontsize=10.5)
     ax_valid.set_title("Valid quotient digits", fontsize=11.5)
+
+    # Right vertical scale: z-hat has step W = 0.5 * 2^mBits.
+    hat_values = [k / 2 for k in range(-17, 16)]
+    hat_labels_left = []
+    for value in hat_values:
+        if abs(value * 2 % 2) < 1e-9:
+            coeff = str(int(value))
+        else:
+            coeff = f"{value:.1f}"
+        hat_labels_left.append(rf"${coeff}\times{w}$")
+    ax_choose.set_yticks(hat_values)
+    ax_choose.set_yticklabels(hat_labels_left, fontsize=7.2)
+    ax_choose.tick_params(axis="y", length=3, pad=2)
+    ax_choose.set_ylabel(r"$\hat z$ (estimate)", fontsize=10.5)
     ax_choose.set_title("Choose logic", fontsize=11.5)
 
-    # Right-hand lookup axis: every possible z-hat value and its choice.
-    # Values that can select two digits for different B use "+2/+3" form.
+    # Every possible z-hat value and all quotient digits it can select as
+    # B ranges over [2W, 4W).
     ax_hat = ax_choose.twinx()
-    hat_values = list(range(7, -10, -1))
-    hat_digits = {
-        7: "+3", 6: "+3", 5: "+3", 4: "+3", 3: "+2/+3",
-        2: "+2", 1: "+1", 0: "+1", -1: "0", -2: "-1", -3: "-2",
-        -4: "-3/-2", -5: "-3", -6: "-3", -7: "-3", -8: "-3", -9: "-3",
+    choices = {
+        -17: "-3", -16: "-3", -15: "-3", -14: "-3", -13: "-3",
+        -12: "-3", -11: "-3", -10: "-3",
+        -9: "-3/-2", -8: "-3/-2", -7: "-3/-2",
+        -6: "-2/-1", -5: "-2/-1", -4: "-1", -3: "-1",
+        -2: "0", -1: "0", 0: "0", 1: "+1", 2: "+1",
+        3: "+1/+2", 4: "+1/+2", 5: "+2/+3", 6: "+2/+3",
+        7: "+2/+3", 8: "+3", 9: "+3", 10: "+3", 11: "+3",
+        12: "+3", 13: "+3", 14: "+3", 15: "+3",
     }
-    hat_labels = []
+    hat_labels_right = []
     for value in hat_values:
-        value_label = r"$0$" if value == 0 else rf"${value}\times{w}$"
-        digit_label = hat_digits[value]
-        if "/" in digit_label:
-            digit_label = "$" + digit_label.replace("/", "/") + "$"
-        elif digit_label == "0":
-            digit_label = r"$0$"
+        k = int(round(value * 2))
+        choice = choices[k]
+        coeff = str(int(value)) if k % 2 == 0 else f"{value:.1f}"
+        if "/" in choice:
+            choice_tex = f"${choice}$"
+        elif choice == "0":
+            choice_tex = r"$0$"
         else:
-            digit_label = f"${digit_label}$"
-        hat_labels.append(rf"{value_label} $\to$ {digit_label}")
+            choice_tex = f"${choice}$"
+        hat_labels_right.append(
+            rf"${coeff}\times{w}$ $\to$ {choice_tex}"
+        )
     ax_hat.set_yticks(hat_values)
-    ax_hat.set_yticklabels(hat_labels, fontsize=8.5)
+    ax_hat.set_yticklabels(hat_labels_right, fontsize=7.2)
     ax_hat.set_ylim(ax_choose.get_ylim())
     ax_hat.set_ylabel(r"$\hat z\ \to\ \mathrm{Choose}$", fontsize=10)
     ax_hat.spines["top"].set_visible(False)
     ax_hat.spines["left"].set_visible(False)
-    ax_hat.tick_params(axis="y", length=3, pad=5)
+    ax_hat.tick_params(axis="y", length=3, pad=4)
 
     fig.suptitle(
-        r"Radix-4 SRT: valid quotient digits and asymmetric selection",
+        r"Radix-4 SRT with 6-bit estimate: $W=\frac{1}{2}\cdot2^{mBits}$",
         fontsize=13,
     )
     fig.savefig(OUT_DIR / "write-a-fpu-fdiv-pd-radix4.png")
