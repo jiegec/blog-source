@@ -1114,9 +1114,9 @@ $$
 - [berkeley-hardfloat](https://github.com/ucb-bar/berkeley-hardfloat) 提供两种浮点除法单元：
     - DivSqrtRecFN_small：radix-2 的恢复余数除法，可配置为每周期进行一轮（1 bit/cycle），或打开 `divSqrtOpt_twoBitsPerCycle` 后每周期进行两轮（2 bit/cycle，相当于 radix-4）
     - DivSqrtRecF64_mulAddZ31：用牛顿迭代法求商，只支持 FP64
-- [fudian](https://github.com/OpenXiangShan/fudian) 则是 radix-4 的 SRT 除法，每周期执行两轮 radix-4 迭代，相当于 radix-16（4 bit/cycle）
+- [fudian](https://github.com/OpenXiangShan/fudian) 则是 radix-4 的 SRT 除法，每周期执行两轮 radix-4 迭代（商从 -2 到 2 的整数范围选取），相当于 radix-16（4 bit/cycle）
 - [cvfpu](https://github.com/openhwfoundation/cvfpu) 提供两种浮点除法单元：
-    - fpnew_divsqrt_th_64_multi：来自 T-Head OpenC910，支持多种格式，使用 radix-16 的 SRT 除法，而不是两轮 radix-4 SRT 级联
+    - fpnew_divsqrt_th_64_multi：来自 T-Head OpenC910，支持多种格式，使用 radix-16 的 SRT 除法（商从 -9 到 9 的整数范围选取），而不是两轮 radix-4 SRT 级联
     - fpnew_divsqrt_th_32：来自 T-Head OpenE906，只支持 FP32，使用 radix-4 的 SRT 除法
     - cvfpu 曾经还有自己的 divsqrt 实现，但已经被 T-Head 的两种实现[替代](https://github.com/openhwfoundation/cvfpu/commit/81c4cf05ccc68cc57bedc84f17ed85d37dceac9f)
 
@@ -1321,7 +1321,7 @@ class FDivMultiCycleIO(val fmt: FloatFmt) extends Bundle {
 
 为了进一步提高性能，需要引入更高 radix 的 SRT 除法。上面推导了 radix-2 的 SRT 除法，下面来看 radix-4。
 
-radix-4 的 SRT 除法通常有两组商位可选：$\{-3, -2, -1, 0, 1, 2, 3\}$ 和 $\{-2, -1, 0, 1, 2\}$。前者冗余较大，商位的选择可以更简单，但需要更多的 CSA 运算，面积也更大；后者冗余较小，商位的选择需要更精确一些，时序可能有劣势。
+radix-4 的 SRT 除法通常有两组商位可选：$\{-3, -2, -1, 0, 1, 2, 3\}$ 和 $\{-2, -1, 0, 1, 2\}$。前者冗余较大，商位的选择可以更简单，但需要更多的 CSA 运算，面积也更大；后者冗余较小，商位的选择需要更精确一些，时序可能有劣势。fudian 用的是后者。
 
 先看冗余较大的 $\{-3, -2, -1, 0, 1, 2, 3\}$ 这一组。它的最大商位为 3，余数范围可以保持在 $s_j \in [-B, B)$。余数的迭代公式为 $s_{j+1} = 4s_j - q_iB$，对应的 Robertson 图如下（阴影表示相邻两个商位都合法的重叠范围）：
 
