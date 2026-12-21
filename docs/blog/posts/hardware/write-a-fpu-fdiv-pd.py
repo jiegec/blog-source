@@ -165,15 +165,15 @@ def draw_radix4_z_ranges():
     band(left, lambda x: -3 * ones, lambda x: -2 * ones, "#74add1")     # -2
     band(right, lambda x: -4 * ones, lambda x: -2 * ones, "#74add1")    # -2
     band(all_b, lambda x: -2 * ones, lambda x: -1 * ones, "#abd9e9")    # -1
-    band(all_b, lambda x: -ones, lambda x: ones, "#ffffbf")             # 0
-    band(all_b, lambda x: ones, lambda x: 2 * ones, "#fdae61")          # +1
+    band(all_b, lambda x: -ones, lambda x: np.zeros_like(x), "#ffffbf")  # 0
+    band(all_b, lambda x: np.zeros_like(x), lambda x: 2 * ones, "#fdae61")  # +1
     band(left, lambda x: 2 * ones, lambda x: 3 * ones, "#f46d43")       # +2
     band(right, lambda x: 2 * ones, lambda x: 4 * ones, "#f46d43")      # +2
     band(left, lambda x: 3 * ones, lambda x: 4 * x, "#d73027")          # +3
     band(right, lambda x: 4 * ones, lambda x: 4 * x, "#d73027")         # +3
 
     # Integer/threshold boundaries.
-    for y in (1, 2, -1, -2):
+    for y in (0, 2, -1, -2):
         ax_choose.axhline(y, color="0.25", linewidth=1.0, zorder=2)
     ax_choose.plot([1.0, 1.5], [3, 3], color="0.25", linewidth=1.0, zorder=2)
     ax_choose.plot([1.5, 2.0], [4, 4], color="0.25", linewidth=1.0, zorder=2)
@@ -192,7 +192,7 @@ def draw_radix4_z_ranges():
                        zorder=2.5)
 
     labels_left = [
-        (3.5, "3"), (2.5, "2"), (1.5, "1"), (0.0, "0"),
+        (3.5, "3"), (2.5, "2"), (1.0, "1"), (-0.5, "0"),
         (-1.5, "-1"), (-2.5, "-2"), (-3.5, "-3"),
     ]
     for y, digit in labels_left:
@@ -264,7 +264,7 @@ def draw_radix4_z_ranges():
     hat_values = list(range(7, -10, -1))
     hat_digits = {
         7: "+3", 6: "+3", 5: "+3", 4: "+3", 3: "+2/+3",
-        2: "+2", 1: "+1", 0: "0", -1: "0", -2: "-1", -3: "-2",
+        2: "+2", 1: "+1", 0: "+1", -1: "0", -2: "-1", -3: "-2",
         -4: "-3/-2", -5: "-3", -6: "-3", -7: "-3", -8: "-3", -9: "-3",
     }
     hat_labels = []

@@ -1363,8 +1363,8 @@ $$
 - 当 $B>\frac32W$ 且 $\hat z\ge4W$ 时，选 $q_i=3$；
 - 当 $B\le\frac32W$ 且 $\hat z=2W$ 时，选 $q_i=2$；
 - 当 $B>\frac32W$ 且 $2W\le\hat z\le3W$ 时，选 $q_i=2$；
-- 当 $\hat z=W$ 时，选 $q_i=1$；
-- 当 $-W\le\hat z\le0$ 时，选 $q_i=0$；
+- 当 $0\le\hat z\le W$ 时，选 $q_i=1$；
+- 当 $\hat z=-W$ 时，选 $q_i=0$；
 - 当 $\hat z=-2W$ 时，选 $q_i=-1$；
 - 当 $B\le\frac32W$ 且 $\hat z=-3W$ 时，选 $q_i=-2$；
 - 当 $B>\frac32W$ 且 $-4W\le\hat z\le-3W$ 时，选 $q_i=-2$；
