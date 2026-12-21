@@ -237,6 +237,8 @@ def draw_radix4_z_ranges():
     ax_valid.set_yticklabels([
         r"$0$" if y == 0 else rf"${y}\times{w}$" for y in valid_yticks
     ], fontsize=8.0)
+    ax_valid.spines["right"].set_visible(True)
+    ax_valid.tick_params(axis="y", right=True, labelright=True, labelsize=8.0)
     ax_valid.set_ylabel(r"$z=4s_j$")
     ax_valid.set_title("Valid quotient digits", fontsize=11.5)
 
