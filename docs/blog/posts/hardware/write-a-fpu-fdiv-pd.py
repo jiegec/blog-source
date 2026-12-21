@@ -156,7 +156,7 @@ def draw_radix4_z_ranges():
     ax_choose.fill_between(b, 4 * b, 8.15, color="0.90", zorder=0)
     ax_choose.fill_between(b, -10.15, -4 * b - 1, color="0.90", zorder=0)
 
-    masks = [b <= 1.25, (b > 1.25) & (b <= 1.5), b > 1.5]
+    masks = [b <= 1.25, (b >= 1.25) & (b <= 1.5), b >= 1.5]
     # Lower boundary of q=-2,-1,0,1,2,3 in each B range, in units of 2^mBits.
     starts = [
         [-3.0, -2.0, -1.0, 0.5, 1.5, 2.5],
