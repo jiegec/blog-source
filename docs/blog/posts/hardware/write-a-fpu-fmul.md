@@ -1846,6 +1846,8 @@ Right shift by (eMin-mBits)-(expA+expB-2*mBits) = 1 - bias + mBits - expA - expB
 
 到这里，这篇《动手写一个 FPU（1）》就结束了。经过九个版本的迭代，最终写出了一个符合 IEEE 754 标准的浮点乘法单元。浮点乘法单元算是 FPU 里比较简单的部件，但各种 corner case 和时序优化还是有不少坑。希望这篇博客能帮你弄明白计算机里的浮点运算到底是怎么实现的。
 
+各版本的代码见 [fpu-from-scratch](https://github.com/jiegec/fpu-from-scratch/tree/master/fpu/src/fpu)。
+
 ## 参考
 
 最后给出一些文档，供实现时参考：

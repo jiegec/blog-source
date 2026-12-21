@@ -1746,6 +1746,8 @@ close path 只有减法，不会产生 overflow，所以 overflow 只可能来�
 
 到这里，这篇《动手写一个 FPU（2）》就结束了。经过十一个版本的迭代，写出了一个符合 IEEE 754 标准的浮点加法单元。浮点加法的难点主要在于 dual path 的设计，以及分别针对 far path 和 close path 优化时要做出的各种取舍。希望这篇博客能帮你弄明白计算机里的浮点运算到底是怎么实现的。
 
+各版本的代码见 [fpu-from-scratch](https://github.com/jiegec/fpu-from-scratch/tree/master/fpu/src/fpu)。
+
 ## 参考
 
 最后给出一些文档，供实现时参考：
