@@ -118,7 +118,7 @@ def draw_radix4_z_ranges():
 
     # Left: z = 4s_j lies in [-4B, 4B).
     ax_valid.fill_between(b, 4 * b, 8.15, color="0.90", zorder=0)
-    ax_valid.fill_between(b, -8.15, -4 * b, color="0.90", zorder=0)
+    ax_valid.fill_between(b, -10.15, -4 * b, color="0.90", zorder=0)
 
     valid_bounds = [-4, -3, -2, -1, 0, 1, 2, 3, 4]
     valid_colors = [
@@ -185,6 +185,7 @@ def draw_radix4_z_ranges():
     ax_choose.axvline(1.5, color="0.45", linewidth=1.0, linestyle=":", zorder=2)
 
     # Faintly repeat the validity-range boundaries from the left panel.
+    ax_choose.fill_between(b, 4 * b, 8.15, color="0.90", zorder=0)
     ax_choose.fill_between(b, -10.15, -4 * b - 2, color="0.90", zorder=0)
     for k in range(-4, 5):
         ax_choose.plot(b, k * b, color="0.35", linewidth=0.8, alpha=0.4,
