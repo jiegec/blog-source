@@ -1579,7 +1579,7 @@ radix-4 的商位选择依赖于 $B$ 所在的区间。一种做法是提前根�
 | FP64 Latency | 0.49 ns  | 0.49 ns  | 0.48 ns  | 0.48 ns  |
 | Radix        | 2        | 4        | 4        | 8        |
 
-全都满足 2 GHz 的频率目标，所以主要就看面积和 Radix。再看周期数：
+全都满足 2 GHz 的频率目标，所以主要就看面积和 Radix，多周期第四版进一步减少了周期数，代价是更多的面积。再看周期数：
 
 | Version               | Radix    | FP32 Division                           | FP64 Division                           |
 |-----------------------|----------|-----------------------------------------|-----------------------------------------|
@@ -1652,6 +1652,30 @@ radix-4 的商位选择依赖于 $B$ 所在的区间。一种做法是提前根�
   val (nextSum, nextCarry) = srt4Update(sum1, carry1, sel2)
 ```
 
+评估面积和延迟：
+
+|              | MCV1     | MCV2     | MCV3     | MCV4     | MCV5     |
+|--------------|----------|----------|----------|----------|----------|
+| FP32 Area    | 186 um^2 | 213 um^2 | 229 um^2 | 268 um^2 | 309 um^2 |
+| FP32 Latency | 0.46 ns  | 0.48 ns  | 0.48 ns  | 0.48 ns  | 0.48 ns  |
+| FP64 Area    | 387 um^2 | 437 um^2 | 481 um^2 | 575 um^2 | 611 um^2 |
+| FP64 Latency | 0.49 ns  | 0.49 ns  | 0.48 ns  | 0.48 ns  | 0.49 ns  |
+| Radix        | 2        | 4        | 4        | 8        | 16       |
+
+全都满足 2 GHz 的频率目标，所以主要就看面积和 Radix，多周期第五版的面积进一步增加。再看周期数：
+
+| Version               | Radix    | FP32 Division                           | FP64 Division                           |
+|-----------------------|----------|-----------------------------------------|-----------------------------------------|
+| hardfloat small 1-bit | radix-2  | 1(special)/25(manA>=manB)/26(manA<manB) | 1(special)/54(manA>=manB)/55(manA<manB) |
+| hardfloat small 2-bit | radix-4  | 1(special)/14(non-special)              | 1(special)/28(non-special)              |
+| hardfloat F64         | N/A      | N/A                                     | 1(special)/18(non-special)              |
+| fudian                | radix-16 | 3-11                                    | 3-18                                    |
+| fpnew th 64 multi     | radix-16 | 6/7/12                                  | 6/7/19                                  |
+| fpnew th 32           | radix-4  | 1/3/4/15/17                             | N/A                                     |
+| our multicycle v1     | radix-2  | 26                                      | 55                                      |
+| our multicycle v2/v3  | radix-4  | 14                                      | 28                                      |
+| our multicycle v4     | radix-8  | 10                                      | 19                                      |
+| our multicycle v5     | radix-16 | 8                                       | 15                                      |
 
 ## 参考
 
