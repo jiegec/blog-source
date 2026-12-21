@@ -212,7 +212,7 @@ def draw_radix4_z_ranges():
         color="0.35", ha="left", va="center",
     )
     ax_valid.text(
-        1.04, -8.6, "Infeasible\n($z\\leq -4B$)", fontsize=9,
+        1.04, -8.0, "Infeasible\n($z\\leq -4B$)", fontsize=9,
         color="0.35", ha="left", va="center",
     )
 
@@ -230,9 +230,9 @@ def draw_radix4_z_ranges():
         ax.set_axisbelow(True)
         ax.spines["top"].set_visible(False)
         ax.spines["right"].set_visible(False)
-    ax_valid.set_ylim(-10.15, 8.15)
-    ax_choose.set_ylim(-10.15, 8.15)
-    valid_yticks = list(range(-10, 9))
+    ax_valid.set_ylim(-9, 8)
+    ax_choose.set_ylim(-9, 8)
+    valid_yticks = list(range(-9, 9))
     ax_valid.set_yticks(valid_yticks)
     ax_valid.set_yticklabels([
         r"$0$" if y == 0 else rf"${y}\times{w}$" for y in valid_yticks
