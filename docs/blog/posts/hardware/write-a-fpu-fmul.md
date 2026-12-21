@@ -2,7 +2,6 @@
 layout: post
 date: 2026-12-04
 tags: [fp,fpu,ieee754,fmul,write-a-fpu]
-draft: true
 categories:
     - hardware
 ---
