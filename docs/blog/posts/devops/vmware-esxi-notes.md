@@ -44,6 +44,8 @@ ref: [Upgrade or Update a Host with Image Profiles](https://docs.vmware.com/en/V
 
 如果 CPU 比较旧，可能会有警告：[Updated Plan for CPU Support Discontinuation In Future Major vSphere Releases](https://kb.vmware.com/s/article/82794)，按照信息添加参数忽略即可，ESXi 7.0 系列都是支持的，如果之后出了新的版本可能不支持。
 
+如果是从 OEM 版本切到标准版，可以用 `esxcli software profile install -p <profile> -d <zip> --ok-to-remove` 以去掉 OEM 自己的 vib。
+
 ## 在线升级方法
 
 ```shell
