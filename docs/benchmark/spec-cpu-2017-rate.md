@@ -89,6 +89,7 @@
 - Kunpeng 920 @ 2.6 GHz TaiShan V110（`-O3 -flto -ljemalloc`）: [3.65](./data-trixie/int2017_rate1/Kunpeng_920_O3-flto-ljemalloc_001.txt)
 - Kunpeng 920 HuaweiCloud kc2 @ 2.9 GHz（`-O3 -flto -ljemalloc`）: [6.02](./data-trixie/int2017_rate1/Kunpeng_920_HuaweiCloud_kc2_O3-flto-ljemalloc_001.txt)
 - Loongson 3C6000S @ 2.2 GHz LA664（`-O3 -flto -ljemalloc`）: [4.54](./data-trixie/int2017_rate1/Loongson_3C6000S_O3-flto-ljemalloc_001.txt)
+- ThinkForce TF7140 @ 3.1 GHz Cortex-A77（`-O3 -flto -ljemalloc`）: [6.44](./data-trixie/int2017_rate1/ThinkForce_TF7140_O3-flto-ljemalloc_001.txt)
 
 服务器平台（LTO）：
 
@@ -112,6 +113,7 @@
 - Kunpeng 920 @ 2.6 GHz TaiShan V110（`-O3 -flto`）: [3.32](./data-trixie/int2017_rate1/Kunpeng_920_O3-flto_001.txt)
 - Kunpeng 920 HuaweiCloud kc2 @ 2.9 GHz（`-O3 -flto`）: [5.65](./data-trixie/int2017_rate1/Kunpeng_920_HuaweiCloud_kc2_O3-flto_001.txt)
 - Loongson 3C6000S @ 2.2 GHz LA664（`-O3 -flto`）: [4.39](./data-trixie/int2017_rate1/Loongson_3C6000S_O3-flto_001.txt)
+- Phytium D3000 @ 2.5 GHz FTC862（`-O3 -flto`）: [4.28](./data-trixie/int2017_rate1/Phytium_D3000_O3-flto_001.txt)
 - ThinkForce TF7140 @ 3.1 GHz Cortex-A77（`-O3 -flto`）: [5.77](./data-trixie/int2017_rate1/ThinkForce_TF7140_O3-flto_001.txt)
 
 服务器平台：
