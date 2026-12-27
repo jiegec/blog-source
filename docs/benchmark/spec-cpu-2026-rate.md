@@ -141,18 +141,26 @@
 
 x86 平台的分支预测准确率（Average）由高到低（`-O3`）：
 
-1. Golden Cove(Intel 12900KS P-Core)/Raptor Cove(Intel 13700K P-Core/Intel 14900K P-Core): MPKI=2.13
-2. Gracemont(Intel 12900KS E-Core/Intel 14900K E-Core): MPKI=2.44
-3. Cascade Lake(Intel 10980XE): MPKI=2.70
-4. Broadwell(Intel E5-2680 v4): MPKI=2.94
-5. Zen 1(AMD 7551): MPKI=3.73
+1. Zen 5(AMD 9T25): MPKI=1.90
+2. Golden Cove(Intel 12900KS P-Core/Intel Xeon w9-3595X/Intel Xeon Gold 6430)/Raptor Cove(Intel 13700K P-Core/Intel 14900K P-Core): MPKI=2.12
+3. Sunny Cove(Intel Xeon Platinum 8358P): MPKI=2.14
+4. Willow Cove(Intel i5-1135G7): MPKI=2.22
+5. Zen 3(AMD 5700X): MPKI=2.26
+6. Zen 2(AMD 7742): MPKI=2.31
+7. Gracemont(Intel 12900KS E-Core/Intel 14900K E-Core): MPKI=2.44
+8. Hygon-4G(Hygon C86 4G 7447V): MPKI=2.48
+9. Cascade Lake(Intel 10980XE): MPKI=2.70
+10. Broadwell(Intel E5-2680 v4): MPKI=2.94
+11. Zen 1(AMD 7551): MPKI=3.73
 
 ARM64 平台的分支预测准确率（Average）由高到低（`-O3`）：
 
 1. Neoverse V3(AWS Graviton 5): MPKI=1.83
-2. Avalanche(Apple M2 P-Core): MPKI=2.04
-3. Firestorm(Apple M1 P-Core): MPKI=2.80
-4. TSV110(Hisilicon Kunpeng 920): MPKI=4.07
+2. Neoverse V2(AWS Graviton 4): MPKI=2.00
+3. Avalanche(Apple M2 P-Core): MPKI=2.04
+4. Firestorm(Apple M1 P-Core): MPKI=2.80
+5. HuaweiCloud kc2: MPKI=3.00
+6. TSV110(Hisilicon Kunpeng 920): MPKI=4.07
 
 ### 网上的数据
 
