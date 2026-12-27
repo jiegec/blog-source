@@ -199,6 +199,8 @@ CPU_INFO = [
     ("Loongson 3C5000", {None: "@ 2.2 GHz LA464"}),
     ("Loongson 3C6000D", {None: "@ 2.1 GHz LA664"}),
     ("Loongson 3C6000S", {None: "@ 2.2 GHz LA664"}),
+    # Server - ThinkForce
+    ("ThinkForce TF7140", {None: "@ 3.1 GHz Cortex-A77"}),
     # Mobile - Huawei Kirin
     ("Huawei Kirin X90 E-Core", {None: "@ 2.0 GHz"}),
     ("Huawei Kirin X90 P-Core", {None: "@ 2.3 GHz"}),
@@ -699,6 +701,7 @@ VENDOR_MAP = [
     ("Loongson", "Loongson"),
     ("Google", "Google"),
     ("Huawei", "Huawei"),
+    ("ThinkForce", "ThinkForce"),
 ]
 
 
@@ -724,6 +727,7 @@ UARCH_VENDOR_MAP = [
     ("Hygon", "Hygon"),
     ("Kunpeng", "Huawei"),
     ("Huawei", "Huawei"),
+    ("ThinkForce", "ARM"),
 ]
 
 
@@ -796,6 +800,7 @@ def detect_launch_date(cpu_name):
         ("Qualcomm X Elite", "2023"),
         ("Qualcomm X1E80100", "2024"),
         ("T-Head Yitian 710", "2022"),
+        ("ThinkForce TF7140", "2023"),
     ]
     for pattern, year in mapping:
         if pattern in cpu_name:
@@ -824,6 +829,7 @@ def detect_isa(cpu_name):
         "Ampere",
         "Yitian",
         "Axion",
+        "ThinkForce",
     ]
     if any(c in cpu_name for c in candidates):
         return "arm64"

@@ -156,6 +156,8 @@ permalink: /benchmark/
 
 ## 更新历史
 
+- 2026.12.27:
+      - 测试 ThinkForce TF7140 的性能
 - 2026.09.28:
       - 测试 Intel Xeon Platinum 8358P 的性能
       - 测试 Intel Xeon Gold 6430 的性能

@@ -136,6 +136,7 @@
 - Kunpeng 920 HuaweiCloud kc2 @ 2.9 GHz（`-O3`）: [5.43](./data-trixie/int2017_rate1/Kunpeng_920_HuaweiCloud_kc2_O3_001.txt)
 - Loongson 3C5000 @ 2.2 GHz LA464（`-O3`）: [2.63](./data-trixie/int2017_rate1/Loongson_3C5000_O3_001.txt)
 - Loongson 3C6000S @ 2.2 GHz LA664（`-O3`）: [4.19](./data-trixie/int2017_rate1/Loongson_3C6000S_O3_001.txt)
+- ThinkForce TF7140 @ 3.1 GHz Cortex-A77（`-O3`）: [5.50](./data-trixie/int2017_rate1/ThinkForce_TF7140_O3_001.txt)
 
 #### Debian Bookworm
 
