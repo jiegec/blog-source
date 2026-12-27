@@ -111,6 +111,7 @@ def get_isa(name):
         or "Ampere" in name
         or "Yitian" in name
         or "Axion" in name
+        or "ThinkForce" in name
     ):
         return "arm64"
     elif "Loongson" in name:
