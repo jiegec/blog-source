@@ -121,14 +121,14 @@ permalink: /benchmark/
 - Huawei Kirin 9010
 - Hygon C86 3G 7390(Aliyun g7h.large, 2C 8G): w/o PMU
 - Hygon C86 4G 7447V(Aliyun g9h.xlarge, 4C 16G)
-- IBM POWER8NVL
 - IBM POWER8: SMT8
+- IBM POWER8NVL
 - IBM POWER9 3.2 GHz: SMT4, 4C16T
 - IBM POWER9 3.8 GHz: SMT4, 44C176T
 - Intel Core i5-1135G7: Willow Cove, Tiger Lake
+- Intel Core i7-13700K: Raptor Cove + Gracemont, Raptor Lake
 - Intel Core i9-10980XE: Cascade Lake
 - Intel Core i9-12900KS: Golden Cove + Gracemont, Alder Lake
-- Intel Core i7-13700K: Raptor Cove + Gracemont, Raptor Lake
 - Intel Core i9-14900K: Raptor Cove + Gracemont, Raptor Lake
 - Intel Xeon 6975P-C(AWS m8i.xlarge, 4C 16G): Redwood Cove, Granite Rapids
 - Intel Xeon 6981E(TencentCloud s9.large8, 4C 8G): Crestmont, Sierra Forest, w/o PMU
@@ -148,9 +148,11 @@ permalink: /benchmark/
 - Loongson 3A6000: LA664
 - Loongson 3C5000: LA464
 - Loongson 3C6000: LA664
+- Phytium D3000: FTC862
 - Qualcomm 8cx Gen3: Cortex-X1C + Cortex-A78C
 - Qualcomm X1E80100: Oryon
 - T-Head Yitian 710(Aliyun c8y.large, 2C 4G): Neoverse N2
+- ThinkForce TF7140: Cortex-A77
 
 由于云服务的特性，建议至少用 4C 的实例来测试，否则性能波动会比较大。
 
@@ -158,6 +160,7 @@ permalink: /benchmark/
 
 - 2026.12.27:
       - 测试 ThinkForce TF7140 的性能
+      - 测试 Phytium D3000 的性能
 - 2026.09.28:
       - 测试 Intel Xeon Platinum 8358P 的性能
       - 测试 Intel Xeon Gold 6430 的性能
