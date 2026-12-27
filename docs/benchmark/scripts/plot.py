@@ -136,8 +136,7 @@ def plot_score(flavor):
     for x in x_data:
         y_data.append(mean(data[x]["all"]))
 
-    plt.cla()
-    _, ax = plt.subplots(figsize=(6, len(y_data) * 0.3))
+    fig, ax = plt.subplots(figsize=(6, len(y_data) * 0.3))
 
     for x, y in enumerate(y_data):
         ax.text(y, x, f"{y:.2f}", verticalalignment="center")
@@ -155,6 +154,7 @@ def plot_score(flavor):
                 break
     ax.axhline(len(x_data) - 0.5)
     plt.savefig(f"{flavor}2017_rate1_score.svg", bbox_inches="tight")
+    plt.close(fig)
 
 
 def plot_score_per_ghz(flavor):
@@ -186,8 +186,7 @@ def plot_score_per_ghz(flavor):
         )
     )
 
-    plt.cla()
-    _, ax = plt.subplots(figsize=(6, len(y_data) * 0.3))
+    fig, ax = plt.subplots(figsize=(6, len(y_data) * 0.3))
 
     for x, y in enumerate(y_data):
         ax.text(y, x, f"{y:.2f}", verticalalignment="center")
@@ -206,6 +205,7 @@ def plot_score_per_ghz(flavor):
     ax.axhline(len(x_data) - 0.5)
 
     plt.savefig(f"{flavor}2017_rate1_score_per_ghz.svg", bbox_inches="tight")
+    plt.close(fig)
 
 
 def plot_perf(flavor, file_name, key, display):
@@ -215,8 +215,7 @@ def plot_perf(flavor, file_name, key, display):
         if f"{benchmarks[0]}/{key}" in data[name]:
             names.append(name)
 
-    plt.cla()
-    _, ax = plt.subplots(figsize=(6, len(names) * 3))
+    fig, ax = plt.subplots(figsize=(6, len(names) * 3))
 
     names = sorted(names)
     width = 1 / (len(names) + 1)
@@ -243,6 +242,7 @@ def plot_perf(flavor, file_name, key, display):
     )
     ax.set_title(f"SPEC {flavor.upper()} 2017 Rate-1 Estimated {display}")
     plt.savefig(f"{flavor}2017_rate1_{file_name}.svg", bbox_inches="tight")
+    plt.close(fig)
 
 
 def plot_table(flavor):
@@ -306,7 +306,6 @@ def plot_table(flavor):
         table.append(row)
         last_x = x
 
-    plt.cla()
     fig, ax = plt.subplots()
 
     # hide axes
@@ -321,6 +320,7 @@ def plot_table(flavor):
     table.scale(1, 2)
     table.auto_set_column_width(col=list(range(len(columns))))
     plt.savefig(f"{flavor}2017_rate1_table.svg", bbox_inches="tight")
+    plt.close(fig)
 
 
 for flavor in ["int", "fp"]:
