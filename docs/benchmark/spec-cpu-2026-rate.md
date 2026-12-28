@@ -102,7 +102,7 @@
 - Intel Xeon Platinum 8358P @ 3.4 GHz Sunny Cove（`-O3 -flto -ljemalloc`）: [2.65](./data-trixie/int2026_rate1/Intel_Xeon_Platinum_8358P_O3-flto-ljemalloc_001.txt)
 - Kunpeng 920 @ 2.6 GHz TaiShan V110（`-O3 -flto -ljemalloc`）: [1.59](./data-trixie/int2026_rate1/Kunpeng_920_O3-flto-ljemalloc_001.txt)
 - Kunpeng 920 HuaweiCloud kc2 @ 2.9 GHz（`-O3 -flto -ljemalloc`）: [2.65](./data-trixie/int2026_rate1/Kunpeng_920_HuaweiCloud_kc2_O3-flto-ljemalloc_001.txt)
-- Phytium D3000 @ 2.5 GHz FTC862（`-O3 -flto -ljemalloc`）: [2.92](./data-trixie/int2026_rate1/Phytium_D3000_O3-flto-ljemalloc_001.txt)
+- ThinkForce TF7140 @ 3.1 GHz Cortex-A77（`-O3 -flto -ljemalloc`）: [2.92](./data-trixie/int2026_rate1/ThinkForce_TF7140_O3-flto-ljemalloc_001.txt)
 
 服务器平台（LTO）：
 
@@ -117,7 +117,7 @@
 - Intel Xeon Platinum 8358P @ 3.4 GHz Sunny Cove（`-O3 -flto`）: [2.59](./data-trixie/int2026_rate1/Intel_Xeon_Platinum_8358P_O3-flto_001.txt)
 - Kunpeng 920 @ 2.6 GHz TaiShan V110（`-O3 -flto`）: [1.51](./data-trixie/int2026_rate1/Kunpeng_920_O3-flto_001.txt)
 - Kunpeng 920 HuaweiCloud kc2 @ 2.9 GHz（`-O3 -flto`）: [2.51](./data-trixie/int2026_rate1/Kunpeng_920_HuaweiCloud_kc2_O3-flto_001.txt)
-- Phytium D3000 @ 2.5 GHz FTC862（`-O3 -flto`）: [2.67](./data-trixie/int2026_rate1/Phytium_D3000_O3-flto_001.txt)
+- ThinkForce TF7140 @ 3.1 GHz Cortex-A77（`-O3 -flto`）: [2.67](./data-trixie/int2026_rate1/ThinkForce_TF7140_O3-flto_001.txt)
 
 服务器平台：
 
@@ -132,7 +132,7 @@
 - Intel Xeon Platinum 8358P @ 3.4 GHz Sunny Cove（`-O3`）: [2.54](./data-trixie/int2026_rate1/Intel_Xeon_Platinum_8358P_O3_001.txt)
 - Kunpeng 920 @ 2.6 GHz TaiShan V110（`-O3`）: [1.46](./data-trixie/int2026_rate1/Kunpeng_920_O3_001.txt)
 - Kunpeng 920 HuaweiCloud kc2 @ 2.9 GHz（`-O3`）: [2.42](./data-trixie/int2026_rate1/Kunpeng_920_HuaweiCloud_kc2_O3_001.txt)
-- Phytium D3000 @ 2.5 GHz FTC862（`-O3`）: [2.60](./data-trixie/int2026_rate1/Phytium_D3000_O3_001.txt)
+- ThinkForce TF7140 @ 3.1 GHz Cortex-A77（`-O3`）: [2.60](./data-trixie/int2026_rate1/ThinkForce_TF7140_O3_001.txt)
 
 #### 备注
 
