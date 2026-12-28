@@ -1,0 +1,181 @@
+Built with GCC 14.2.0 from Debian Trixie with -O3 -flto
+Running on Linux kernel 7.1.13-aosc-main
+
+                         Estimated                        Estimated
+                  Base     Base        Base        Peak     Peak        Peak
+Benchmarks        Copies  Run Time     Rate        Copies  Run Time     Rate 
+---------------- -------  ---------  ---------    -------  ---------  ---------
+706.stockfish_r        1        374       3.37  *
+706.stockfish_r        1        374       3.37  S
+706.stockfish_r        1        374       3.37  S
+707.ntest_r            1        232       2.55  S
+707.ntest_r            1        233       2.55  *
+707.ntest_r            1        233       2.54  S
+708.sqlite_r           1        235       2.25  S
+708.sqlite_r           1        234       2.25  S
+708.sqlite_r           1        235       2.25  *
+710.omnetpp_r          1        168       2.90  S
+710.omnetpp_r          1        168       2.88  *
+710.omnetpp_r          1        170       2.86  S
+714.cpython_r          1        146       3.27  *
+714.cpython_r          1        146       3.28  S
+714.cpython_r          1        147       3.27  S
+721.gcc_r              1        256       2.68  S
+721.gcc_r              1        257       2.67  *
+721.gcc_r              1        258       2.66  S
+723.llvm_r             1        215       2.36  S
+723.llvm_r             1        215       2.36  *
+723.llvm_r             1        215       2.36  S
+727.cppcheck_r         1        166       2.17  S
+727.cppcheck_r         1        166       2.17  S
+727.cppcheck_r         1        166       2.17  *
+729.abc_r              1        182       2.52  *
+729.abc_r              1        182       2.52  S
+729.abc_r              1        183       2.51  S
+734.vpr_r              1        170       2.72  *
+734.vpr_r              1        170       2.72  S
+734.vpr_r              1        170       2.71  S
+735.gem5_r             1        170       2.87  S
+735.gem5_r             1        171       2.85  *
+735.gem5_r             1        171       2.85  S
+750.sealcrypto_r       1        235       2.29  S
+750.sealcrypto_r       1        235       2.29  *
+750.sealcrypto_r       1        235       2.28  S
+753.ns3_r              1        185       3.31  S
+753.ns3_r              1        185       3.32  S
+753.ns3_r              1        185       3.31  *
+777.zstd_r             1        249       2.59  S
+777.zstd_r             1        248       2.59  S
+777.zstd_r             1        249       2.59  *
+==================================================================================
+706.stockfish_r        1        374       3.37  *
+707.ntest_r            1        233       2.55  *
+708.sqlite_r           1        235       2.25  *
+710.omnetpp_r          1        168       2.88  *
+714.cpython_r          1        146       3.27  *
+721.gcc_r              1        257       2.67  *
+723.llvm_r             1        215       2.36  *
+727.cppcheck_r         1        166       2.17  *
+729.abc_r              1        182       2.52  *
+734.vpr_r              1        170       2.72  *
+735.gem5_r             1        171       2.85  *
+750.sealcrypto_r       1        235       2.29  *
+753.ns3_r              1        185       3.31  *
+777.zstd_r             1        249       2.59  *
+ Est. SPECrate(R)2026_int_base            2.67
+ Est. SPECrate(R)2026_int_peak                                          Not Run
+
+706.stockfish_r: time (ms) = 373762
+706.stockfish_r: clock freq (MHz) = 3099.8475
+706.stockfish_r: instructions = 2.47949e+12
+706.stockfish_r: branch instructions = 1.99202e+11
+706.stockfish_r: ipc = 2.1401
+706.stockfish_r: misprediction rate (%) = 2.1526
+706.stockfish_r: mpki = 1.7294
+707.ntest_r: time (ms) = 232438
+707.ntest_r: clock freq (MHz) = 3099.9320
+707.ntest_r: instructions = 1.92517e+12
+707.ntest_r: branch instructions = 1.71519e+11
+707.ntest_r: ipc = 2.6718
+707.ntest_r: misprediction rate (%) = 3.8171
+707.ntest_r: mpki = 3.4007
+708.sqlite_r: time (ms) = 234197
+708.sqlite_r: clock freq (MHz) = 3099.8644
+708.sqlite_r: instructions = 1.69295e+12
+708.sqlite_r: branch instructions = 3.56803e+11
+708.sqlite_r: ipc = 2.3320
+708.sqlite_r: misprediction rate (%) = 0.5928
+708.sqlite_r: mpki = 1.2494
+710.omnetpp_r: time (ms) = 168370
+710.omnetpp_r: clock freq (MHz) = 3099.9179
+710.omnetpp_r: instructions = 1.3445e+12
+710.omnetpp_r: branch instructions = 2.55191e+11
+710.omnetpp_r: ipc = 2.5760
+710.omnetpp_r: misprediction rate (%) = 0.4997
+710.omnetpp_r: mpki = 0.9485
+714.cpython_r: time (ms) = 146003
+714.cpython_r: clock freq (MHz) = 3099.9128
+714.cpython_r: instructions = 1.40654e+12
+714.cpython_r: branch instructions = 2.94163e+11
+714.cpython_r: ipc = 3.1077
+714.cpython_r: misprediction rate (%) = 0.1079
+714.cpython_r: mpki = 0.2257
+721.gcc_r: time (ms) = 256598
+721.gcc_r: clock freq (MHz) = 3099.8112
+721.gcc_r: instructions = 1.01784e+12
+721.gcc_r: branch instructions = 2.26991e+11
+721.gcc_r: ipc = 1.2797
+721.gcc_r: misprediction rate (%) = 2.0708
+721.gcc_r: mpki = 4.6181
+723.llvm_r: time (ms) = 214463
+723.llvm_r: clock freq (MHz) = 3099.8243
+723.llvm_r: instructions = 9.5411e+11
+723.llvm_r: branch instructions = 2.09313e+11
+723.llvm_r: ipc = 1.4352
+723.llvm_r: misprediction rate (%) = 3.2807
+723.llvm_r: mpki = 7.1972
+727.cppcheck_r: time (ms) = 165320
+727.cppcheck_r: clock freq (MHz) = 3099.8143
+727.cppcheck_r: instructions = 1.12974e+12
+727.cppcheck_r: branch instructions = 3.29496e+11
+727.cppcheck_r: ipc = 2.2045
+727.cppcheck_r: misprediction rate (%) = 0.4256
+727.cppcheck_r: mpki = 1.2414
+729.abc_r: time (ms) = 182046
+729.abc_r: clock freq (MHz) = 3099.8848
+729.abc_r: instructions = 1.17488e+12
+729.abc_r: branch instructions = 2.07778e+11
+729.abc_r: ipc = 2.0819
+729.abc_r: misprediction rate (%) = 2.4706
+729.abc_r: mpki = 4.3693
+734.vpr_r: time (ms) = 169402
+734.vpr_r: clock freq (MHz) = 3099.8417
+734.vpr_r: instructions = 1.09955e+12
+734.vpr_r: branch instructions = 2.09556e+11
+734.vpr_r: ipc = 2.0939
+734.vpr_r: misprediction rate (%) = 1.5127
+734.vpr_r: mpki = 2.8830
+735.gem5_r: time (ms) = 170124
+735.gem5_r: clock freq (MHz) = 3099.8778
+735.gem5_r: instructions = 1.13322e+12
+735.gem5_r: branch instructions = 2.35439e+11
+735.gem5_r: ipc = 2.1488
+735.gem5_r: misprediction rate (%) = 1.1694
+735.gem5_r: mpki = 2.4295
+750.sealcrypto_r: time (ms) = 234407
+750.sealcrypto_r: clock freq (MHz) = 3099.8918
+750.sealcrypto_r: instructions = 2.19224e+12
+750.sealcrypto_r: branch instructions = 8.94758e+10
+750.sealcrypto_r: ipc = 3.0170
+750.sealcrypto_r: misprediction rate (%) = 0.4597
+750.sealcrypto_r: mpki = 0.1876
+753.ns3_r: time (ms) = 184718
+753.ns3_r: clock freq (MHz) = 3099.8913
+753.ns3_r: instructions = 1.1925e+12
+753.ns3_r: branch instructions = 2.46868e+11
+753.ns3_r: ipc = 2.0826
+753.ns3_r: misprediction rate (%) = 1.1116
+753.ns3_r: mpki = 2.3012
+777.zstd_r: time (ms) = 248326
+777.zstd_r: clock freq (MHz) = 3099.8658
+777.zstd_r: instructions = 1.56946e+12
+777.zstd_r: branch instructions = 2.00979e+11
+777.zstd_r: ipc = 2.0388
+777.zstd_r: misprediction rate (%) = 2.9416
+777.zstd_r: mpki = 3.7669
+999.specrand_r: time (ms) = 2322.19
+999.specrand_r: clock freq (MHz) = 3099.9327
+999.specrand_r: instructions = 2.91171e+10
+999.specrand_r: branch instructions = 4.26108e+09
+999.specrand_r: ipc = 4.0448
+999.specrand_r: misprediction rate (%) = 0.1070
+999.specrand_r: mpki = 0.1565
+all: time (ms) = 2.9825e+06
+all: clock freq (MHz) = 3099.8674
+all: instructions = 2.03413e+13
+all: branch instructions = 3.23703e+12
+
+System Info:
+CPU Name: Cortex-A77
+Enabled: -1 cores, -1 chips, -1 threads/core
+Memory: 3x Hynix HMAA4GR7AJR8N-XN 32 GB 2 rank 3200, configured at 3650
