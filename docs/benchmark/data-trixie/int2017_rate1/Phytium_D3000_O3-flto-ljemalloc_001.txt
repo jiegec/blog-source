@@ -1,0 +1,130 @@
+Built with GCC 14.2.0 from Debian Trixie with -O3 -flto -ljemalloc
+Running on Linux kernel 7.1.13-aosc-main
+
+                       Estimated                       Estimated
+                 Base     Base        Base        Peak     Peak        Peak
+Benchmarks       Copies  Run Time     Rate        Copies  Run Time     Rate 
+--------------- -------  ---------  ---------    -------  ---------  ---------
+500.perlbench_r       1        397       4.01  *
+500.perlbench_r       1        398       4.00  S
+500.perlbench_r       1        395       4.03  S
+502.gcc_r             1        301       4.70  S
+502.gcc_r             1        300       4.72  S
+502.gcc_r             1        301       4.71  *
+505.mcf_r             1        318       5.08  S
+505.mcf_r             1        318       5.09  S
+505.mcf_r             1        318       5.09  *
+520.omnetpp_r         1        497       2.64  S
+520.omnetpp_r         1        496       2.65  S
+520.omnetpp_r         1        496       2.65  *
+523.xalancbmk_r       1        208       5.09  *
+523.xalancbmk_r       1        207       5.09  S
+523.xalancbmk_r       1        209       5.05  S
+525.x264_r            1        203       8.61  S
+525.x264_r            1        203       8.61  S
+525.x264_r            1        203       8.61  *
+531.deepsjeng_r       1        290       3.95  S
+531.deepsjeng_r       1        290       3.95  S
+531.deepsjeng_r       1        290       3.95  *
+541.leela_r           1        434       3.82  *
+541.leela_r           1        434       3.82  S
+541.leela_r           1        434       3.81  S
+548.exchange2_r       1        272       9.61  S
+548.exchange2_r       1        272       9.64  S
+548.exchange2_r       1        272       9.62  *
+557.xz_r              1        443       2.44  *
+557.xz_r              1        445       2.43  S
+557.xz_r              1        443       2.44  S
+=================================================================================
+500.perlbench_r       1        397       4.01  *
+502.gcc_r             1        301       4.71  *
+505.mcf_r             1        318       5.09  *
+520.omnetpp_r         1        496       2.65  *
+523.xalancbmk_r       1        208       5.09  *
+525.x264_r            1        203       8.61  *
+531.deepsjeng_r       1        290       3.95  *
+541.leela_r           1        434       3.82  *
+548.exchange2_r       1        272       9.62  *
+557.xz_r              1        443       2.44  *
+ Est. SPECrate(R)2017_int_base           4.57
+ Est. SPECrate(R)2017_int_peak                                         Not Run
+
+500.perlbench_r: time (ms) = 396447
+500.perlbench_r: clock freq (MHz) = 2499.9123
+500.perlbench_r: instructions = 2.59024e+12
+500.perlbench_r: branch instructions = 4.92531e+11
+500.perlbench_r: ipc = 2.6135
+500.perlbench_r: misprediction rate (%) = 0.6601
+500.perlbench_r: mpki = 1.2552
+502.gcc_r: time (ms) = 300429
+502.gcc_r: clock freq (MHz) = 2499.8860
+502.gcc_r: instructions = 1.05491e+12
+502.gcc_r: branch instructions = 2.4557e+11
+502.gcc_r: ipc = 1.4046
+502.gcc_r: misprediction rate (%) = 1.5608
+502.gcc_r: mpki = 3.6333
+505.mcf_r: time (ms) = 317695
+505.mcf_r: clock freq (MHz) = 2499.9165
+505.mcf_r: instructions = 7.1236e+11
+505.mcf_r: branch instructions = 1.58277e+11
+505.mcf_r: ipc = 0.8969
+505.mcf_r: misprediction rate (%) = 8.6403
+505.mcf_r: mpki = 19.1975
+520.omnetpp_r: time (ms) = 496119
+520.omnetpp_r: clock freq (MHz) = 2499.8918
+520.omnetpp_r: instructions = 9.88067e+11
+520.omnetpp_r: branch instructions = 1.93439e+11
+520.omnetpp_r: ipc = 0.7967
+520.omnetpp_r: misprediction rate (%) = 2.3895
+520.omnetpp_r: mpki = 4.6781
+523.xalancbmk_r: time (ms) = 207996
+523.xalancbmk_r: clock freq (MHz) = 2499.8952
+523.xalancbmk_r: instructions = 1.0442e+12
+523.xalancbmk_r: branch instructions = 3.05553e+11
+523.xalancbmk_r: ipc = 2.0082
+523.xalancbmk_r: misprediction rate (%) = 0.2685
+523.xalancbmk_r: mpki = 0.7856
+525.x264_r: time (ms) = 203276
+525.x264_r: clock freq (MHz) = 2499.8802
+525.x264_r: instructions = 1.44442e+12
+525.x264_r: branch instructions = 9.70593e+10
+525.x264_r: ipc = 2.8424
+525.x264_r: misprediction rate (%) = 1.7371
+525.x264_r: mpki = 1.1673
+531.deepsjeng_r: time (ms) = 290180
+531.deepsjeng_r: clock freq (MHz) = 2499.9115
+531.deepsjeng_r: instructions = 1.54399e+12
+531.deepsjeng_r: branch instructions = 1.92256e+11
+531.deepsjeng_r: ipc = 2.1284
+531.deepsjeng_r: misprediction rate (%) = 4.3566
+531.deepsjeng_r: mpki = 5.4248
+541.leela_r: time (ms) = 433882
+541.leela_r: clock freq (MHz) = 2499.9495
+541.leela_r: instructions = 1.73727e+12
+541.leela_r: branch instructions = 2.51601e+11
+541.leela_r: ipc = 1.6016
+541.leela_r: misprediction rate (%) = 9.9859
+541.leela_r: mpki = 14.4621
+548.exchange2_r: time (ms) = 272211
+548.exchange2_r: clock freq (MHz) = 2499.9679
+548.exchange2_r: instructions = 2.17502e+12
+548.exchange2_r: branch instructions = 2.84208e+11
+548.exchange2_r: ipc = 3.1961
+548.exchange2_r: misprediction rate (%) = 1.9340
+548.exchange2_r: mpki = 2.5272
+557.xz_r: time (ms) = 443547
+557.xz_r: clock freq (MHz) = 2499.9197
+557.xz_r: instructions = 1.73339e+12
+557.xz_r: branch instructions = 3.12181e+11
+557.xz_r: ipc = 1.5633
+557.xz_r: misprediction rate (%) = 3.4559
+557.xz_r: mpki = 6.2240
+all: time (ms) = 3.36178e+06
+all: clock freq (MHz) = 2499.9145
+all: instructions = 1.50239e+13
+all: branch instructions = 2.53267e+12
+
+System Info:
+CPU Name: FTC862
+Enabled: 8 cores, 1 chip
+Memory: 2x Unilc SCC32GP13H4F1V-32AA 32 GB 2 rank 3200

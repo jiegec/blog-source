@@ -1,0 +1,163 @@
+Built with GCC 14.2.0 from Debian Trixie with -O3
+Running on Linux kernel 7.1.13-aosc-main
+
+                       Estimated                       Estimated
+                 Base     Base        Base        Peak     Peak        Peak
+Benchmarks       Copies  Run Time     Rate        Copies  Run Time     Rate 
+--------------- -------  ---------  ---------    -------  ---------  ---------
+503.bwaves_r          1        403      24.9   S
+503.bwaves_r          1        404      24.8   *
+503.bwaves_r          1        405      24.7   S
+507.cactuBSSN_r       1        337       3.75  S
+507.cactuBSSN_r       1        337       3.76  *
+507.cactuBSSN_r       1        335       3.78  S
+508.namd_r            1        251       3.79  S
+508.namd_r            1        250       3.81  S
+508.namd_r            1        250       3.80  *
+510.parest_r          1        442       5.92  *
+510.parest_r          1        442       5.92  S
+510.parest_r          1        441       5.93  S
+511.povray_r          1        469       4.98  S
+511.povray_r          1        469       4.98  *
+511.povray_r          1        472       4.94  S
+519.lbm_r             1        290       3.64  S
+519.lbm_r             1        290       3.64  S
+519.lbm_r             1        290       3.64  *
+521.wrf_r             1        361       6.21  S
+521.wrf_r             1        361       6.20  *
+521.wrf_r             1        380       5.89  S
+526.blender_r         1        300       5.08  *
+526.blender_r         1        298       5.11  S
+526.blender_r         1        300       5.08  S
+527.cam4_r            1        307       5.70  *
+527.cam4_r            1        307       5.70  S
+527.cam4_r            1        307       5.70  S
+538.imagick_r         1        575       4.32  S
+538.imagick_r         1        575       4.33  *
+538.imagick_r         1        573       4.34  S
+544.nab_r             1        354       4.76  *
+544.nab_r             1        354       4.76  S
+544.nab_r             1        354       4.76  S
+549.fotonik3d_r       1        387      10.1   S
+549.fotonik3d_r       1        386      10.1   S
+549.fotonik3d_r       1        386      10.1   *
+554.roms_r            1        340       4.67  S
+554.roms_r            1        339       4.69  *
+554.roms_r            1        338       4.70  S
+=================================================================================
+503.bwaves_r          1        404      24.8   *
+507.cactuBSSN_r       1        337       3.76  *
+508.namd_r            1        250       3.80  *
+510.parest_r          1        442       5.92  *
+511.povray_r          1        469       4.98  *
+519.lbm_r             1        290       3.64  *
+521.wrf_r             1        361       6.20  *
+526.blender_r         1        300       5.08  *
+527.cam4_r            1        307       5.70  *
+538.imagick_r         1        575       4.33  *
+544.nab_r             1        354       4.76  *
+549.fotonik3d_r       1        386      10.1   *
+554.roms_r            1        339       4.69  *
+ Est. SPECrate(R)2017_fp_base            5.70
+ Est. SPECrate(R)2017_fp_peak                                          Not Run
+
+503.bwaves_r: time (ms) = 403985
+503.bwaves_r: clock freq (MHz) = 2499.9168
+503.bwaves_r: instructions = 1.85986e+12
+503.bwaves_r: branch instructions = 1.01262e+11
+503.bwaves_r: ipc = 1.8416
+503.bwaves_r: misprediction rate (%) = 0.1313
+503.bwaves_r: mpki = 0.0715
+507.cactuBSSN_r: time (ms) = 336165
+507.cactuBSSN_r: clock freq (MHz) = 2499.9230
+507.cactuBSSN_r: instructions = 1.48373e+12
+507.cactuBSSN_r: branch instructions = 1.81711e+10
+507.cactuBSSN_r: ipc = 1.7655
+507.cactuBSSN_r: misprediction rate (%) = 0.0974
+507.cactuBSSN_r: mpki = 0.0119
+508.namd_r: time (ms) = 250015
+508.namd_r: clock freq (MHz) = 2499.9213
+508.namd_r: instructions = 1.68902e+12
+508.namd_r: branch instructions = 4.12993e+10
+508.namd_r: ipc = 2.7023
+508.namd_r: misprediction rate (%) = 4.4176
+508.namd_r: mpki = 1.0802
+510.parest_r: time (ms) = 441685
+510.parest_r: clock freq (MHz) = 2499.9096
+510.parest_r: instructions = 3.13324e+12
+510.parest_r: branch instructions = 4.73682e+11
+510.parest_r: ipc = 2.8376
+510.parest_r: misprediction rate (%) = 1.2866
+510.parest_r: mpki = 1.9451
+511.povray_r: time (ms) = 470108
+511.povray_r: clock freq (MHz) = 2499.9644
+511.povray_r: instructions = 3.00387e+12
+511.povray_r: branch instructions = 5.31077e+11
+511.povray_r: ipc = 2.5559
+511.povray_r: misprediction rate (%) = 0.9727
+511.povray_r: mpki = 1.7197
+519.lbm_r: time (ms) = 289732
+519.lbm_r: clock freq (MHz) = 2499.9269
+519.lbm_r: instructions = 1.33394e+12
+519.lbm_r: branch instructions = 1.21107e+10
+519.lbm_r: ipc = 1.8417
+519.lbm_r: misprediction rate (%) = 0.1192
+519.lbm_r: mpki = 0.0108
+521.wrf_r: time (ms) = 367261
+521.wrf_r: clock freq (MHz) = 2499.8870
+521.wrf_r: instructions = 1.86951e+12
+521.wrf_r: branch instructions = 1.74548e+11
+521.wrf_r: ipc = 2.0363
+521.wrf_r: misprediction rate (%) = 0.9526
+521.wrf_r: mpki = 0.8894
+526.blender_r: time (ms) = 299281
+526.blender_r: clock freq (MHz) = 2499.9275
+526.blender_r: instructions = 1.4994e+12
+526.blender_r: branch instructions = 2.78427e+11
+526.blender_r: ipc = 2.0041
+526.blender_r: misprediction rate (%) = 2.7852
+526.blender_r: mpki = 5.1719
+527.cam4_r: time (ms) = 306822
+527.cam4_r: clock freq (MHz) = 2499.8905
+527.cam4_r: instructions = 1.67367e+12
+527.cam4_r: branch instructions = 2.06478e+11
+527.cam4_r: ipc = 2.1820
+527.cam4_r: misprediction rate (%) = 0.9371
+527.cam4_r: mpki = 1.1561
+538.imagick_r: time (ms) = 574231
+538.imagick_r: clock freq (MHz) = 2499.9710
+538.imagick_r: instructions = 3.55045e+12
+538.imagick_r: branch instructions = 3.94555e+11
+538.imagick_r: ipc = 2.4732
+538.imagick_r: misprediction rate (%) = 0.5426
+538.imagick_r: mpki = 0.6029
+544.nab_r: time (ms) = 353627
+544.nab_r: clock freq (MHz) = 2499.9357
+544.nab_r: instructions = 1.67524e+12
+544.nab_r: branch instructions = 1.8262e+11
+544.nab_r: ipc = 1.8950
+544.nab_r: misprediction rate (%) = 3.1722
+544.nab_r: mpki = 3.4580
+549.fotonik3d_r: time (ms) = 386202
+549.fotonik3d_r: clock freq (MHz) = 2499.9288
+549.fotonik3d_r: instructions = 1.36588e+12
+549.fotonik3d_r: branch instructions = 3.29788e+10
+549.fotonik3d_r: ipc = 1.4147
+549.fotonik3d_r: misprediction rate (%) = 0.0563
+549.fotonik3d_r: mpki = 0.0136
+554.roms_r: time (ms) = 339032
+554.roms_r: clock freq (MHz) = 2499.9218
+554.roms_r: instructions = 1.38026e+12
+554.roms_r: branch instructions = 8.44117e+10
+554.roms_r: ipc = 1.6285
+554.roms_r: misprediction rate (%) = 0.0691
+554.roms_r: mpki = 0.0423
+all: time (ms) = 4.81815e+06
+all: clock freq (MHz) = 2499.9279
+all: instructions = 2.55181e+13
+all: branch instructions = 2.53162e+12
+
+System Info:
+CPU Name: FTC862
+Enabled: 8 cores, 1 chip
+Memory: 2x Unilc SCC32GP13H4F1V-32AA 32 GB 2 rank 3200
