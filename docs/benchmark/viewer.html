@@ -145,6 +145,7 @@ td.chk input, th.chk input { cursor: pointer; }
 .changelog-group { margin-top: 4px; font-size: 0.78rem; color: #4b5563; }
 .changelog-group ul { margin: 2px 0 0 18px; }
 .changelog-group li { margin: 1px 0; }
+.changelog-ratio { margin-left: 6px; color: #6b7280; font-variant-numeric: tabular-nums; }
 .changelog-action {
   display: inline-block; font-size: 0.66rem; font-weight: 600;
   padding: 1px 5px; border-radius: 3px; margin-right: 4px;
@@ -1075,7 +1076,16 @@ function renderChangelog() {
         const label = ch.rel_path
           ? `<a href="${esc(ch.rel_path)}" target="_blank" style="color:#4f6ef7;text-decoration:none;">${name}</a>`
           : name;
-        html += `<li>${action}${label}${flags}</li>`;
+        let ratioText = '';
+        if (ch.action === 'added') {
+          ratioText = `ratio ${fmtMetric(ch.ratio, 'ratio')}`;
+        } else if (ch.action === 'modified') {
+          ratioText = `ratio ${fmtMetric(ch.previous_ratio, 'ratio')} → ${fmtMetric(ch.ratio, 'ratio')}`;
+        }
+        const ratioHtml = ratioText
+          ? ` <span class="changelog-ratio">${esc(ratioText)}</span>`
+          : '';
+        html += `<li>${action}${label}${flags}${ratioHtml}</li>`;
       }
       html += '</ul></div>';
     }
