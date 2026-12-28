@@ -608,6 +608,7 @@ LLVM 20 的 548.exchange2_r 性能下降可以通过添加 `-fwrapv` 选项来�
 - Kunpeng 920 HuaweiCloud kc2 @ 2.9 GHz（`-O3 -march=native`）: [7.63](./data-trixie/fp2017_rate1/Kunpeng_920_HuaweiCloud_kc2_O3-march=native_001.txt)
 - Loongson 3C5000 @ 2.2 GHz LA464（`-O3 -march=native`）: [3.09](./data-trixie/fp2017_rate1/Loongson_3C5000_O3-march=native_001.txt)
 - Loongson 3C6000S @ 2.2 GHz LA664（`-O3 -march=native`）: [4.93](./data-trixie/fp2017_rate1/Loongson_3C6000S_O3-march=native_001.txt)
+- Phytium D3000 @ 2.5 GHz FTC862（`-O3 -march=native`）: [5.68](./data-trixie/fp2017_rate1/Phytium_D3000_O3-march=native_001.txt)
 - ThinkForce TF7140 @ 3.1 GHz Cortex-A77（`-O3 -march=native`）: [7.14](./data-trixie/fp2017_rate1/ThinkForce_TF7140_O3-march=native_001.txt)
 
 服务器平台：
