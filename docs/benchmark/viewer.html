@@ -56,7 +56,7 @@ h1 { font-size: 1.55rem; font-weight: 700; letter-spacing: -0.02em; margin: 0; }
 }
 .btn-outline:hover { background: rgba(79,110,247,0.06); transform: none; box-shadow: none; }
 
-#lang-toggle { cursor: pointer; min-width: 48px; text-align: center; font-size: 0.8rem; padding: 2px 10px; flex-shrink: 0; }
+#lang-toggle, #changelog-btn { min-width: 96px; text-align: center; flex-shrink: 0; }
 
 /* ── Chart ── */
 .chart-box {
@@ -138,6 +138,20 @@ td.chk input, th.chk input { cursor: pointer; }
 .modal h2 { font-size: 1.05rem; margin-bottom: 10px; padding-right: 28px; }
 .modal table { font-size: 0.75rem; }
 
+/* ── Changelog ── */
+.changelog-note { font-size: 0.78rem; color: #6b7280; margin-bottom: 8px; }
+.changelog-date { font-size: 0.98rem; font-weight: 700; margin: 16px 0 6px; color: #1a1a2e; }
+.changelog-commit { border-left: 3px solid #e2e6ed; padding: 4px 0 4px 12px; margin-bottom: 12px; }
+.changelog-group { margin-top: 4px; font-size: 0.78rem; color: #4b5563; }
+.changelog-group ul { margin: 2px 0 0 18px; }
+.changelog-group li { margin: 1px 0; }
+.changelog-action {
+  display: inline-block; font-size: 0.66rem; font-weight: 600;
+  padding: 1px 5px; border-radius: 3px; margin-right: 4px;
+}
+.changelog-action.added { background: #e8f5e9; color: #16a34a; }
+.changelog-action.modified { background: #fff3e0; color: #d97706; }
+
 /* ── Compare section ── */
 .compare-controls {
   display: flex; gap: 10px; margin-bottom: 12px; align-items: center; flex-wrap: wrap;
@@ -168,6 +182,7 @@ td.chk input, th.chk input { cursor: pointer; }
 <div class="container">
 <div class="header-row">
 <h1 style="flex:1;" data-i18n="title">SPEC CPU Rate-1 Benchmark Viewer</h1>
+<button id="changelog-btn" class="btn btn-outline" data-i18n="changelog">Changelog</button>
 <button id="lang-toggle" class="btn btn-outline">中文</button>
 </div>
 
@@ -273,6 +288,14 @@ td.chk input, th.chk input { cursor: pointer; }
   </div>
 </div>
 
+<div class="modal" id="changelog-modal">
+  <div class="modal-content" style="max-width:1000px;">
+    <button class="modal-close" id="changelog-modal-close">&times;</button>
+    <h2 data-i18n="changelog_title">Benchmark Changelog</h2>
+    <div id="changelog-body"></div>
+  </div>
+</div>
+
 <script>
 // ── i18n ──
 const i18n = {
@@ -287,6 +310,11 @@ const i18n = {
     inspired_by: 'Inspired by',
     compare_selected: 'Compare Selected',
     compare_hint: 'Select 2 or more entries to compare per-benchmark metrics',
+    changelog: 'Changelog',
+    changelog_title: 'Benchmark Changelog',
+    changelog_note: 'Generated from the git history of benchmark data files (renames are ignored).',
+    changelog_empty: 'No changelog data available.',
+    changelog_added: 'added', changelog_modified: 'modified',
     caveat_title: 'Caveats & Disclaimer',
     metric_label: 'Metric',
     metric_ratio: 'Ratio', metric_time: 'Time (ms)', metric_clock: 'Clock (MHz)',
@@ -308,6 +336,7 @@ const i18n = {
     detail_memory: 'Memory', detail_suite: 'Suite', detail_vendor: 'Vendor',
     detail_uarch_vendor: 'UArch Vendor',
     detail_launch: 'Launch', detail_sector: 'Sector', detail_isa: 'ISA',
+    detail_date: 'Updated',
     col_benchmark: 'Benchmark', col_ratio: 'Ratio', col_time: 'Time (ms)',
     col_clock: 'Clock (MHz)', col_ipc: 'IPC', col_mpki: 'MPKI',
     col_mispred: 'Mispred (%)', col_instructions: 'Instructions',
@@ -366,6 +395,11 @@ const i18n = {
     inspired_by: '灵感来源于',
     compare_selected: '对比选中项',
     compare_hint: '选择至少 2 个条目进行对比',
+    changelog: '更新日志',
+    changelog_title: '基准测试更新日志',
+    changelog_note: '根据 benchmark 数据文件的 git 历史自动生成（忽略重命名）。',
+    changelog_empty: '暂无更新日志数据。',
+    changelog_added: '新增', changelog_modified: '更新',
     caveat_title: '注意事项与免责声明',
     metric_label: '指标',
     metric_ratio: '比率', metric_time: '时间（毫秒）', metric_clock: '频率（MHz）',
@@ -387,6 +421,7 @@ const i18n = {
     detail_memory: '内存', detail_suite: '测试套件', detail_vendor: '厂商',
     detail_uarch_vendor: '微架构厂商',
     detail_launch: '上市', detail_sector: '领域', detail_isa: '指令集',
+    detail_date: '更新日期',
     col_benchmark: '基准测试', col_ratio: '比率', col_time: '时间（毫秒）',
     col_clock: '频率（MHz）', col_ipc: 'IPC', col_mpki: 'MPKI',
     col_mispred: '误预测率（%）', col_instructions: '指令数',
@@ -462,6 +497,11 @@ function applyLang() {
   // toggle button text
   const btn = document.getElementById('lang-toggle');
   if (btn) btn.textContent = currentLang === 'en' ? '中文' : 'English';
+  // re-render changelog if open
+  if (rawData) {
+    const clModal = document.getElementById('changelog-modal');
+    if (clModal && clModal.classList.contains('show')) renderChangelog();
+  }
   // re-render if data loaded
   const chart = echarts.getInstanceByDom(document.getElementById('chart'));
   if (chart && rawData) refresh(chart);
@@ -860,6 +900,7 @@ function renderTable(data) {
       const td = document.createElement('td');
       if (c.html) td.innerHTML = c.v;
       else td.textContent = c.v;
+      if (c.title) td.title = c.title;
       tr.appendChild(td);
     }
     tbody.appendChild(tr);
@@ -901,6 +942,10 @@ function updateCompareBtn() {
 
 function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 
+function fmtDate(iso) {
+  return iso ? String(iso).slice(0, 10) : '-';
+}
+
 function fmt(v, key) {
   if (v === undefined || v === null) return '-';
   if (typeof v !== 'number') return v;
@@ -928,6 +973,7 @@ function showDetail(item) {
     ${dl('compiler', esc(item.compiler||'-'))}
     ${dl('memory', esc(item.memory||'-'))}
     ${dl('suite', suiteLabel)}
+    ${dl('date', esc(fmtDate(item.commit_date)))}
     ${dl('vendor', esc(item.vendor))}
     ${dl('uarch_vendor', esc(item.uarch_vendor))}
     ${dl('launch', esc(item.launch_date))}
@@ -985,7 +1031,70 @@ document.getElementById('modal').addEventListener('click', (e) => {
   if (e.target === e.currentTarget) closeModal();
 });
 document.addEventListener('keydown', (e) => {
-  if (document.getElementById('modal').classList.contains('show') && (e.key === 'Escape' || e.key === 'q')) closeModal();
+  if (e.key !== 'Escape' && e.key !== 'q') return;
+  if (document.getElementById('modal').classList.contains('show')) closeModal();
+  if (document.getElementById('changelog-modal').classList.contains('show')) closeChangelog();
+});
+
+// ── changelog ──
+function actionLabel(action) {
+  if (action === 'added') return _t('changelog_added');
+  if (action === 'modified') return _t('changelog_modified');
+  return action || '';
+}
+
+function renderChangelog() {
+  const body = document.getElementById('changelog-body');
+  if (!body) return;
+  const changelog = Array.isArray(rawData?.changelog) ? rawData.changelog : [];
+  if (!changelog.length) {
+    body.innerHTML = `<div class="changelog-note">${esc(_t('changelog_empty'))}</div>`;
+    return;
+  }
+  let html = `<div class="changelog-note">${esc(_t('changelog_note'))}</div>`;
+  for (const entry of changelog) {
+    const date = fmtDate(entry.date);
+    html += `<div class="changelog-date">${esc(date)}</div>`;
+    const changes = Array.isArray(entry.changes) ? entry.changes : [];
+    const groups = {};
+    for (const ch of changes) {
+      const key = `${ch.os}\u0000${ch.test_type}`;
+      if (!groups[key]) groups[key] = { os: ch.os, test_type: ch.test_type, items: [] };
+      groups[key].items.push(ch);
+    }
+    html += '<div class="changelog-commit">';
+    for (const key of Object.keys(groups).sort()) {
+      const g = groups[key];
+      html += `<div class="changelog-group"><strong>${esc(g.os)} · ${esc(g.test_type)}</strong><ul>`;
+      for (const ch of g.items) {
+        const action = ch.action
+          ? `<span class="changelog-action ${esc(ch.action)}">${esc(actionLabel(ch.action))}</span>`
+          : '';
+        const name = esc(ch.cpu_name || '');
+        const flags = ch.opt_flags ? ` (${esc(ch.opt_flags)})` : '';
+        const label = ch.rel_path
+          ? `<a href="${esc(ch.rel_path)}" target="_blank" style="color:#4f6ef7;text-decoration:none;">${name}</a>`
+          : name;
+        html += `<li>${action}${label}${flags}</li>`;
+      }
+      html += '</ul></div>';
+    }
+    html += '</div>';
+  }
+  body.innerHTML = html;
+}
+
+function closeChangelog() {
+  document.getElementById('changelog-modal').classList.remove('show');
+}
+
+document.getElementById('changelog-btn').addEventListener('click', () => {
+  renderChangelog();
+  document.getElementById('changelog-modal').classList.add('show');
+});
+document.getElementById('changelog-modal-close').addEventListener('click', closeChangelog);
+document.getElementById('changelog-modal').addEventListener('click', (e) => {
+  if (e.target === e.currentTarget) closeChangelog();
 });
 
 // ── compare ──

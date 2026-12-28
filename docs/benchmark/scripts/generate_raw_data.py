@@ -3,6 +3,7 @@
 """Generate raw data markdown content for SPEC CPU 2017/2026 Rate-1 (both INT and FP)"""
 
 from pathlib import Path
+import subprocess
 
 # Parent directory of script (docs/benchmark)
 BASE_DIR = Path(__file__).parent.parent.absolute()
@@ -1002,6 +1003,113 @@ def simplify_memory(mem_str):
     return result
 
 
+def get_repo_root():
+    """Return the git repository root, or None if git is unavailable."""
+    try:
+        root = subprocess.check_output(
+            ["git", "rev-parse", "--show-toplevel"],
+            cwd=BASE_DIR,
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+        return Path(root) if root else None
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+def is_benchmark_data_path(path):
+    """Whether a repo-relative path is a benchmark data file (legacy paths included)."""
+    return path.startswith("docs/data/") or path.startswith("docs/benchmark/data")
+
+
+def get_benchmark_file_history(repo_root):
+    """Map repo-relative data file paths to their chronological content changes.
+
+    Each event is ``{"date": iso, "action": "added" | "modified"}``.
+
+    Pure rename commits (R100) are ignored: the history of the old path is
+    carried over to the new path without adding an event.  This also follows
+    historical directory moves such as docs/data -> docs/benchmark/data ->
+    docs/benchmark/data-*.
+    """
+    if repo_root is None:
+        return {}
+
+    try:
+        log = subprocess.check_output(
+            [
+                "git",
+                "-C",
+                str(repo_root),
+                "log",
+                "--reverse",
+                "--format=%x1e%aI",
+                "--name-status",
+                "-M",
+            ],
+            text=True,
+            errors="replace",
+            stderr=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return {}
+
+    histories = {}
+    for record in log.split("\x1e"):
+        if not record.strip():
+            continue
+        lines = record.splitlines()
+        date = lines[0].strip()
+
+        for line in lines[1:]:
+            if not line.strip():
+                continue
+            parts = line.split("\t")
+            status = parts[0]
+            if status.startswith("R") or status.startswith("C"):
+                if len(parts) < 3:
+                    continue
+                old_path, new_path = parts[1], parts[2]
+                if not is_benchmark_data_path(new_path):
+                    if status.startswith("R"):
+                        histories.pop(old_path, None)
+                    continue
+                if status in ("R100", "C100"):
+                    if old_path in histories:
+                        histories[new_path] = histories[old_path]
+                    elif new_path not in histories:
+                        histories[new_path] = []
+                    if status == "R100":
+                        histories.pop(old_path, None)
+                else:
+                    previous = (
+                        histories.pop(old_path, [])
+                        if status.startswith("R")
+                        else histories.get(new_path, [])
+                    )
+                    histories[new_path] = previous + [
+                        {
+                            "date": date,
+                            "action": "added"
+                            if status.startswith("C")
+                            else "modified",
+                        }
+                    ]
+            elif status == "D":
+                if len(parts) >= 2 and is_benchmark_data_path(parts[1]):
+                    histories.pop(parts[1], None)
+            elif status in ("A", "M", "T"):
+                if len(parts) >= 2 and is_benchmark_data_path(parts[1]):
+                    path = parts[1]
+                    histories[path] = histories.get(path, []) + [
+                        {
+                            "date": date,
+                            "action": "added" if status == "A" else "modified",
+                        }
+                    ]
+    return histories
+
+
 def generate_json_data():
     """Generate a JSON-serialisable data structure with full metadata."""
     import json
@@ -1014,7 +1122,11 @@ def generate_json_data():
     ]
     test_types = ["int2017", "fp2017", "int2026", "fp2026"]
 
-    result = {"version": 5, "data": {}}
+    repo_root = get_repo_root()
+    file_histories = get_benchmark_file_history(repo_root)
+
+    result = {"version": 6, "changelog": [], "data": {}}
+    entry_histories = []
 
     for data_dir, os_name in data_dirs:
         os_entry = {}
@@ -1035,7 +1147,7 @@ def generate_json_data():
             if not test_dir.exists():
                 continue
 
-            files = list(test_dir.glob("*.txt"))
+            files = sorted(test_dir.glob("*.txt"))
             if not files:
                 continue
 
@@ -1052,6 +1164,18 @@ def generate_json_data():
                 per_bm, all_data = parse_per_benchmark_data(f, test_type)
                 if all_data:
                     check_frequency_deviation(cpu_display, all_data, str(f))
+                history = []
+                if repo_root is not None:
+                    try:
+                        file_key = (
+                            f.resolve()
+                            .relative_to(repo_root.resolve())
+                            .as_posix()
+                        )
+                        history = file_histories.get(file_key, [])
+                    except ValueError:
+                        history = []
+                last_event = history[-1] if history else None
                 entry = {
                     "cpu_name": cpu_display,
                     "cpu_raw": cpu_raw,
@@ -1068,6 +1192,7 @@ def generate_json_data():
                     "rel_path": f"./{data_dir.name}/{test_dir.name}/{f.name}",
                     "compiler": parse_compiler_from_file(f),
                     "memory": parse_memory_from_file(f),
+                    "commit_date": last_event["date"] if last_event else None,
                 }
                 if per_bm:
                     entry["benchmarks"] = {}
@@ -1087,10 +1212,46 @@ def generate_json_data():
                             if k in bm_data:
                                 entry["benchmarks"][bm][k] = bm_data[k]
                 entries.append(entry)
+                entry_histories.append((entry, history))
             if entries:
                 os_entry[suite_key] = entries
         if os_entry:
             result["data"][os_name] = os_entry
+
+    changelog_by_day = {}
+    for entry, history in entry_histories:
+        for event in history:
+            day = event["date"][:10]
+            day_entry = changelog_by_day.setdefault(day, {})
+            change = day_entry.get(entry["rel_path"])
+            if change is None:
+                change = {
+                    "os": entry["os"],
+                    "test_type": entry["test_type"],
+                    "cpu_name": entry["cpu_name"],
+                    "opt_flags": entry["opt_flags"],
+                    "action": event["action"],
+                    "filename": entry["filename"],
+                    "rel_path": entry["rel_path"],
+                }
+                day_entry[entry["rel_path"]] = change
+            elif event["action"] == "added":
+                change["action"] = "added"
+
+    changelog = []
+    for day in sorted(changelog_by_day, reverse=True):
+        changes = sorted(
+            changelog_by_day[day].values(),
+            key=lambda change: (
+                change["os"],
+                change["test_type"],
+                change["cpu_name"],
+                change["opt_flags"],
+                change["filename"],
+            ),
+        )
+        changelog.append({"date": day, "changes": changes})
+    result["changelog"] = changelog
 
     return result
 
