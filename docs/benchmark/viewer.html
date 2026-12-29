@@ -209,6 +209,7 @@ td.chk input, th.chk input { cursor: pointer; }
     <label style="font-size:0.78rem;font-weight:600;"><span data-i18n="metric_label">Metric</span>
       <select id="chart-metric" style="padding:3px 8px;border:1.5px solid #e2e6ed;border-radius:6px;font-size:0.78rem;background:#fff;">
         <option value="ratio" data-i18n="metric_ratio">Ratio</option>
+        <option value="ratio_per_ghz" data-i18n="metric_ratio_per_ghz">Ratio per GHz</option>
         <option value="clock" data-i18n="metric_clock">Clock (MHz)</option>
         <option value="ipc" data-i18n="metric_ipc">IPC</option>
         <option value="mpki" data-i18n="metric_mpki">MPKI</option>
@@ -273,6 +274,7 @@ td.chk input, th.chk input { cursor: pointer; }
       <label style="font-size:0.78rem;font-weight:600;"><span data-i18n="metric_label">Metric</span>
         <select id="compare-metric" style="padding:3px 8px;border:1.5px solid #e2e6ed;border-radius:6px;font-size:0.78rem;background:#fff;">
           <option value="ratio" data-i18n="metric_ratio">Ratio</option>
+          <option value="ratio_per_ghz" data-i18n="metric_ratio_per_ghz">Ratio per GHz</option>
           <option value="time" data-i18n="metric_time">Time (ms)</option>
           <option value="clock" data-i18n="metric_clock">Clock (MHz)</option>
           <option value="ipc" data-i18n="metric_ipc">IPC</option>
@@ -318,7 +320,7 @@ const i18n = {
     changelog_added: 'added', changelog_modified: 'modified',
     caveat_title: 'Caveats & Disclaimer',
     metric_label: 'Metric',
-    metric_ratio: 'Ratio', metric_time: 'Time (ms)', metric_clock: 'Clock (MHz)',
+    metric_ratio: 'Ratio', metric_ratio_per_ghz: 'Ratio per GHz', metric_time: 'Time (ms)', metric_clock: 'Clock (MHz)',
     metric_ipc: 'IPC', metric_mpki: 'MPKI', metric_mispred: 'Mispred (%)',
     metric_instructions: 'Instructions', metric_branch: 'Branch Insn',
     legend_toggle_hint: 'Click legend items to toggle series',
@@ -326,6 +328,7 @@ const i18n = {
     no_matching: 'No matching results',
     chart_score_axis: 'Estimated SPECrate Score',
     chart_metric_note_avg: 'Average across benchmarks in this suite',
+    chart_metric_note_ratio_ghz: 'SPECrate score divided by average clock frequency',
     isa_label: 'ISA:',
     click_bar_hint: 'Click bars for per-benchmark details',
     tbl_cpu: 'CPU', tbl_score: 'Score', tbl_os: 'OS', tbl_compiler: 'Compiler',
@@ -403,7 +406,7 @@ const i18n = {
     changelog_added: '新增', changelog_modified: '更新',
     caveat_title: '注意事项与免责声明',
     metric_label: '指标',
-    metric_ratio: '比率', metric_time: '时间（毫秒）', metric_clock: '频率（MHz）',
+    metric_ratio: '比率', metric_ratio_per_ghz: '比率/GHz', metric_time: '时间（毫秒）', metric_clock: '频率（MHz）',
     metric_ipc: 'IPC', metric_mpki: 'MPKI', metric_mispred: '误预测率（%）',
     metric_instructions: '指令数', metric_branch: '分支指令数',
     legend_toggle_hint: '点击图例切换显示',
@@ -411,6 +414,7 @@ const i18n = {
     no_matching: '没有匹配的结果',
     chart_score_axis: '估计 SPECrate 分数',
     chart_metric_note_avg: '该套件各基准测试的平均值',
+    chart_metric_note_ratio_ghz: 'SPECrate 分数除以平均频率',
     isa_label: '指令集：',
     click_bar_hint: '点击柱状图查看各基准测试详情',
     tbl_cpu: 'CPU', tbl_score: '分数', tbl_os: '操作系统', tbl_compiler: '编译器',
@@ -699,7 +703,7 @@ function refresh(chart) {
 
 // ── metric helpers ──
 function metricLabel(metric) {
-  const map = { ratio: 'metric_ratio', clock: 'metric_clock', ipc: 'metric_ipc',
+  const map = { ratio: 'metric_ratio', ratio_per_ghz: 'metric_ratio_per_ghz', clock: 'metric_clock', ipc: 'metric_ipc',
                 mpki: 'metric_mpki', misprediction_rate: 'metric_mispred' };
   return _t(map[metric] || 'metric_ratio');
 }
@@ -708,6 +712,15 @@ function metricLabel(metric) {
 // other metrics are averaged across the benchmarks in the selected suite.
 function entryMetricValue(e, metric) {
   if (metric === 'ratio') return e.score;
+  if (metric === 'ratio_per_ghz') {
+    if (!e.benchmarks || typeof e.score !== 'number') return null;
+    const clocks = Object.values(e.benchmarks)
+      .map(b => b.clock)
+      .filter(v => typeof v === 'number' && !isNaN(v) && v > 0);
+    if (!clocks.length) return null;
+    const avgGhz = clocks.reduce((a, b) => a + b, 0) / clocks.length / 1000;
+    return avgGhz > 0 ? e.score / avgGhz : null;
+  }
   if (!e.benchmarks) return null;
   const vals = Object.values(e.benchmarks)
     .map(b => b[metric])
@@ -716,9 +729,20 @@ function entryMetricValue(e, metric) {
   return vals.reduce((a, b) => a + b, 0) / vals.length;
 }
 
+// Per-benchmark value for the comparison table/chart.
+function benchmarkMetricValue(d, metric) {
+  if (metric === 'ratio_per_ghz') {
+    if (typeof d.ratio === 'number' && typeof d.clock === 'number' && d.clock > 0) {
+      return d.ratio / (d.clock / 1000);
+    }
+    return null;
+  }
+  return d[metric];
+}
+
 function fmtMetric(v, metric) {
   if (v === null || v === undefined || (typeof v === 'number' && isNaN(v))) return '-';
-  if (metric === 'ratio') return v.toFixed(2);
+  if (metric === 'ratio' || metric === 'ratio_per_ghz') return v.toFixed(2);
   if (metric === 'clock') return v.toFixed(0);
   if (metric === 'ipc') return v.toFixed(3);
   return v.toFixed(2);
@@ -736,7 +760,11 @@ function render(chart) {
 
   const metric = document.getElementById('chart-metric').value;
   const noteEl = document.getElementById('chart-metric-note');
-  if (noteEl) noteEl.textContent = metric === 'ratio' ? '' : _t('chart_metric_note_avg');
+  if (noteEl) {
+    if (metric === 'ratio') noteEl.textContent = '';
+    else if (metric === 'ratio_per_ghz') noteEl.textContent = _t('chart_metric_note_ratio_ghz');
+    else noteEl.textContent = _t('chart_metric_note_avg');
+  }
 
   // compute selected metric, then sort ascending so highest is on top (last category = top)
   data.forEach(e => { e._metricValue = entryMetricValue(e, metric); });
@@ -951,7 +979,7 @@ function fmt(v, key) {
   if (v === undefined || v === null) return '-';
   if (typeof v !== 'number') return v;
   if (key === 'time') return v.toFixed(1);
-  if (key === 'ratio') return v.toFixed(2);
+  if (key === 'ratio' || key === 'ratio_per_ghz') return v.toFixed(2);
   if (Math.abs(v) >= 1e9) return (v / 1e9).toFixed(2) + 'B';
   if (Math.abs(v) >= 1e6) return (v / 1e6).toFixed(2) + 'M';
   return v.toFixed(4);
@@ -1221,7 +1249,7 @@ function renderCompareChart(entries, bmNames, metric) {
   if (!chart) chart = echarts.init(chartDom);
 
   const xLabels = [...bmNames];
-  const useGeoMean = metric === 'ratio';
+  const useGeoMean = metric === 'ratio' || metric === 'ratio_per_ghz';
   if (bmNames.length > 1) xLabels.push('Arithmetic Mean');
   if (useGeoMean) xLabels.push('Geometric Mean');
 
@@ -1231,7 +1259,7 @@ function renderCompareChart(entries, bmNames, metric) {
     const e = entries[ei];
     const data = bmNames.map(n => {
       if (!e.benchmarks || !e.benchmarks[n]) return null;
-      const v = e.benchmarks[n][metric];
+      const v = benchmarkMetricValue(e.benchmarks[n], metric);
       return v !== undefined && v !== null && typeof v === 'number' ? v : null;
     });
     const vals = data.filter(v => v !== null);
@@ -1252,7 +1280,7 @@ function renderCompareChart(entries, bmNames, metric) {
     });
   }
 
-  const metricLabelMap = { ratio: 'metric_ratio', time: 'metric_time', clock: 'metric_clock', ipc: 'metric_ipc', mpki: 'metric_mpki', misprediction_rate: 'metric_mispred', instructions: 'metric_instructions', branch_instructions: 'metric_branch' };
+  const metricLabelMap = { ratio: 'metric_ratio', ratio_per_ghz: 'metric_ratio_per_ghz', time: 'metric_time', clock: 'metric_clock', ipc: 'metric_ipc', mpki: 'metric_mpki', misprediction_rate: 'metric_mispred', instructions: 'metric_instructions', branch_instructions: 'metric_branch' };
   chart.setOption({
     tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
     legend: { type: 'scroll', bottom: 0 },
@@ -1282,14 +1310,15 @@ function renderCompareTable(entries, bmNames) {
       let v = null, tip = '';
       if (e.benchmarks && e.benchmarks[n]) {
         const d = e.benchmarks[n];
-        v = d[metric];
+        v = benchmarkMetricValue(d, metric);
         const ratio = d.ratio;
         const time = d.time;
         const clock = d.clock;
         const ipc = d.ipc;
         const mpki = d.mpki;
         const mispred = d.misprediction_rate;
-        tip = `ratio=${fmt(ratio, 'ratio')} time=${fmt(time, 'time')}ms clock=${fmt(clock)}MHz IPC=${fmt(ipc)} MPKI=${fmt(mpki)} mispred=${fmt(mispred)}`;
+        const ratioPerGhz = benchmarkMetricValue(d, 'ratio_per_ghz');
+        tip = `ratio=${fmt(ratio, 'ratio')} ratio/GHz=${fmt(ratioPerGhz, 'ratio_per_ghz')} time=${fmt(time, 'time')}ms clock=${fmt(clock)}MHz IPC=${fmt(ipc)} MPKI=${fmt(mpki)} mispred=${fmt(mispred)}`;
       }
       const valid = v !== undefined && v !== null && typeof v === 'number';
       if (valid) allVals[ei].push(v);
@@ -1297,7 +1326,9 @@ function renderCompareTable(entries, bmNames) {
       html += `<td${title}>${valid ? fmt(v, metric) : '-'}</td>`;
     }
     // max/min column
-    const vals = entries.map(e => e.benchmarks?.[n]?.[metric]).filter(v => v !== undefined && v !== null);
+    const vals = entries
+      .map(e => (e.benchmarks?.[n] ? benchmarkMetricValue(e.benchmarks[n], metric) : null))
+      .filter(v => typeof v === 'number' && !isNaN(v));
     if (vals.length >= 2) {
       const mx = Math.max(...vals), mn = Math.min(...vals);
       html += `<td style="color:#888;">${mn > 0 ? (mx / mn).toFixed(3) + 'x' : '-'}</td>`;
@@ -1316,12 +1347,12 @@ function renderCompareTable(entries, bmNames) {
     }
     html += '<td style="color:#888;">-</td></tr>';
     // geometric mean row (only for ratio)
-    if (metric === 'ratio') {
+    if (metric === 'ratio' || metric === 'ratio_per_ghz') {
       html += `<tr style="font-weight:600"><td>${esc(_t('geo_mean'))}</td>`;
       for (let ei = 0; ei < entries.length; ei++) {
         const vals = allVals[ei];
         const gm = vals.length ? Math.pow(vals.reduce((a, b) => a * b, 1), 1 / vals.length) : null;
-        html += `<td>${gm !== null ? fmt(gm, 'ratio') : '-'}</td>`;
+        html += `<td>${gm !== null ? fmt(gm, metric) : '-'}</td>`;
       }
       html += '<td style="color:#888;">-</td></tr>';
     }
