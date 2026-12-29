@@ -1,0 +1,159 @@
+Built with GCC 14.2.0 from Debian Trixie with -O3 -march=native
+Running on Linux kernel 7.1.13-aosc-main
+
+                         Estimated                        Estimated
+                  Base     Base        Base        Peak     Peak        Peak
+Benchmarks        Copies  Run Time     Rate        Copies  Run Time     Rate 
+---------------- -------  ---------  ---------    -------  ---------  ---------
+709.cactus_r           1        233       3.68  S
+709.cactus_r           1        233       3.69  *
+709.cactus_r           1        233       3.69  S
+722.palm_r             1        389       3.39  *
+722.palm_r             1        389       3.39  S
+722.palm_r             1        388       3.40  S
+731.astcenc_r          1        284       2.96  S
+731.astcenc_r          1        284       2.96  *
+731.astcenc_r          1        284       2.96  S
+736.ocio_r             1        237       3.69  S
+736.ocio_r             1        237       3.69  *
+736.ocio_r             1        237       3.69  S
+737.gmsh_r             1        196       2.35  S
+737.gmsh_r             1        196       2.35  S
+737.gmsh_r             1        196       2.35  *
+748.flightdm_r         1        231       3.10  *
+748.flightdm_r         1        231       3.10  S
+748.flightdm_r         1        231       3.10  S
+749.fotonik3d_r        1        285       4.06  S
+749.fotonik3d_r        1        285       4.06  *
+749.fotonik3d_r        1        285       4.05  S
+765.roms_r             1        421       3.74  *
+765.roms_r             1        421       3.74  S
+765.roms_r             1        421       3.74  S
+766.femflow_r          1        464       3.16  S
+766.femflow_r          1        463       3.17  S
+766.femflow_r          1        464       3.16  *
+767.nest_r             1        230       3.44  *
+767.nest_r             1        231       3.44  S
+767.nest_r             1        228       3.48  S
+772.marian_r           1        224       7.04  *
+772.marian_r           1        224       7.04  S
+772.marian_r           1        224       7.04  S
+782.lbm_r              1        294       1.95  *
+782.lbm_r              1        295       1.94  S
+782.lbm_r              1        293       1.96  S
+==================================================================================
+709.cactus_r           1        233       3.69  *
+722.palm_r             1        389       3.39  *
+731.astcenc_r          1        284       2.96  *
+736.ocio_r             1        237       3.69  *
+737.gmsh_r             1        196       2.35  *
+748.flightdm_r         1        231       3.10  *
+749.fotonik3d_r        1        285       4.06  *
+765.roms_r             1        421       3.74  *
+766.femflow_r          1        464       3.16  *
+767.nest_r             1        230       3.44  *
+772.marian_r           1        224       7.04  *
+782.lbm_r              1        294       1.95  *
+ Est. SPECrate(R)2026_fp_base             3.38
+ Est. SPECrate(R)2026_fp_peak                                           Not Run
+
+709.cactus_r: time (ms) = 232570
+709.cactus_r: clock freq (MHz) = 3099.8692
+709.cactus_r: instructions = 1.33553e+12
+709.cactus_r: branch instructions = 7.67419e+09
+709.cactus_r: ipc = 1.8525
+709.cactus_r: misprediction rate (%) = 0.0707
+709.cactus_r: mpki = 0.0041
+722.palm_r: time (ms) = 388397
+722.palm_r: clock freq (MHz) = 3099.8123
+722.palm_r: instructions = 2.87349e+12
+722.palm_r: branch instructions = 1.54798e+11
+722.palm_r: ipc = 2.3867
+722.palm_r: misprediction rate (%) = 0.2803
+722.palm_r: mpki = 0.1510
+731.astcenc_r: time (ms) = 284001
+731.astcenc_r: clock freq (MHz) = 3099.9389
+731.astcenc_r: instructions = 2.1841e+12
+731.astcenc_r: branch instructions = 1.46208e+11
+731.astcenc_r: ipc = 2.4808
+731.astcenc_r: misprediction rate (%) = 6.2392
+731.astcenc_r: mpki = 4.1766
+736.ocio_r: time (ms) = 236909
+736.ocio_r: clock freq (MHz) = 3099.9088
+736.ocio_r: instructions = 1.96857e+12
+736.ocio_r: branch instructions = 1.67193e+11
+736.ocio_r: ipc = 2.6805
+736.ocio_r: misprediction rate (%) = 0.1183
+736.ocio_r: mpki = 0.1004
+737.gmsh_r: time (ms) = 195096
+737.gmsh_r: clock freq (MHz) = 3099.8570
+737.gmsh_r: instructions = 8.80352e+11
+737.gmsh_r: branch instructions = 1.57749e+11
+737.gmsh_r: ipc = 1.4557
+737.gmsh_r: misprediction rate (%) = 2.0600
+737.gmsh_r: mpki = 3.6912
+748.flightdm_r: time (ms) = 230863
+748.flightdm_r: clock freq (MHz) = 3099.9439
+748.flightdm_r: instructions = 1.6862e+12
+748.flightdm_r: branch instructions = 3.04119e+11
+748.flightdm_r: ipc = 2.3561
+748.flightdm_r: misprediction rate (%) = 0.3686
+748.flightdm_r: mpki = 0.6648
+749.fotonik3d_r: time (ms) = 284895
+749.fotonik3d_r: clock freq (MHz) = 3099.8457
+749.fotonik3d_r: instructions = 1.06437e+12
+749.fotonik3d_r: branch instructions = 3.35644e+10
+749.fotonik3d_r: ipc = 1.2052
+749.fotonik3d_r: misprediction rate (%) = 0.0397
+749.fotonik3d_r: mpki = 0.0125
+765.roms_r: time (ms) = 420643
+765.roms_r: clock freq (MHz) = 3099.8378
+765.roms_r: instructions = 2.22864e+12
+765.roms_r: branch instructions = 1.40107e+11
+765.roms_r: ipc = 1.7092
+765.roms_r: misprediction rate (%) = 0.0595
+765.roms_r: mpki = 0.0374
+766.femflow_r: time (ms) = 463458
+766.femflow_r: clock freq (MHz) = 3099.8658
+766.femflow_r: instructions = 3.31916e+12
+766.femflow_r: branch instructions = 1.30202e+11
+766.femflow_r: ipc = 2.3103
+766.femflow_r: misprediction rate (%) = 0.2890
+766.femflow_r: mpki = 0.1134
+767.nest_r: time (ms) = 229295
+767.nest_r: clock freq (MHz) = 3099.9123
+767.nest_r: instructions = 1.6022e+12
+767.nest_r: branch instructions = 2.0232e+11
+767.nest_r: ipc = 2.2541
+767.nest_r: misprediction rate (%) = 0.4856
+767.nest_r: mpki = 0.6132
+772.marian_r: time (ms) = 224098
+772.marian_r: clock freq (MHz) = 3099.8698
+772.marian_r: instructions = 1.90474e+12
+772.marian_r: branch instructions = 1.53969e+11
+772.marian_r: ipc = 2.7419
+772.marian_r: misprediction rate (%) = 0.0758
+772.marian_r: mpki = 0.0613
+782.lbm_r: time (ms) = 293767
+782.lbm_r: clock freq (MHz) = 3099.8480
+782.lbm_r: instructions = 1.68495e+12
+782.lbm_r: branch instructions = 1.48218e+10
+782.lbm_r: ipc = 1.8503
+782.lbm_r: misprediction rate (%) = 0.0697
+782.lbm_r: mpki = 0.0061
+999.specrand_r: time (ms) = 1662.91
+999.specrand_r: clock freq (MHz) = 3099.9230
+999.specrand_r: instructions = 2.4464e+10
+999.specrand_r: branch instructions = 2.7098e+09
+999.specrand_r: ipc = 4.7458
+999.specrand_r: misprediction rate (%) = 0.1685
+999.specrand_r: mpki = 0.1866
+all: time (ms) = 3.48566e+06
+all: clock freq (MHz) = 3099.8704
+all: instructions = 2.27568e+13
+all: branch instructions = 1.61543e+12
+
+System Info:
+CPU Name: Cortex-A77
+Enabled: -1 cores, -1 chips, -1 threads/core
+Memory: 3x Hynix HMAA4GR7AJR8N-XN 32 GB 2 rank 3200, configured at 3650

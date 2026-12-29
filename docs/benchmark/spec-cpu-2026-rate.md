@@ -260,6 +260,7 @@ ARM64 平台的分支预测准确率（Average）由高到低（`-O3`）：
 - Intel Xeon Platinum 8358P @ 3.4 GHz Sunny Cove（`-O3 -march=native`）: [4.16](./data-trixie/fp2026_rate1/Intel_Xeon_Platinum_8358P_O3-march=native_001.txt)
 - Kunpeng 920 @ 2.6 GHz TaiShan V110（`-O3 -march=native`）: [1.62](./data-trixie/fp2026_rate1/Kunpeng_920_O3-march=native_001.txt)
 - Kunpeng 920 HuaweiCloud kc2 @ 2.9 GHz（`-O3 -march=native`）: [3.69](./data-trixie/fp2026_rate1/Kunpeng_920_HuaweiCloud_kc2_O3-march=native_001.txt)
+- ThinkForce TF7140 @ 3.1 GHz Cortex-A77（`-O3 -march=native`）: [3.38](./data-trixie/fp2026_rate1/ThinkForce_TF7140_O3-march=native_001.txt)
 
 服务器平台：
 
@@ -274,6 +275,7 @@ ARM64 平台的分支预测准确率（Average）由高到低（`-O3`）：
 - Intel Xeon Platinum 8358P @ 3.4 GHz Sunny Cove（`-O3`）: [3.22](./data-trixie/fp2026_rate1/Intel_Xeon_Platinum_8358P_O3_001.txt)
 - Kunpeng 920 @ 2.6 GHz TaiShan V110（`-O3`）: [1.54](./data-trixie/fp2026_rate1/Kunpeng_920_O3_001.txt)
 - Kunpeng 920 HuaweiCloud kc2 @ 2.9 GHz（`-O3`）: [3.78](./data-trixie/fp2026_rate1/Kunpeng_920_HuaweiCloud_kc2_O3_001.txt)
+- ThinkForce TF7140 @ 3.1 GHz Cortex-A77（`-O3`）: [3.16](./data-trixie/fp2026_rate1/ThinkForce_TF7140_O3_001.txt)
 
 #### 备注
 
