@@ -998,7 +998,7 @@
       '<div class="tts-title"></div>' +
       '<div class="tts-status" aria-live="polite"></div>' +
       '<div class="tts-progress" role="progressbar" aria-label="朗读进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>' +
-      '<a class="tts-credit" href="https://github.com/tyrchen/chotu-tts-rs" target="_blank" rel="noopener noreferrer">Powered by Chotu TTS</a>' +
+      '<a class="tts-credit" href="https://github.com/tyrchen/chotu-tts-rs" target="_blank" rel="noopener noreferrer">Powered by Chotu TTS, run in browser locally</a>' +
       "</div>" +
       '<div class="tts-transport">' +
       '<button type="button" class="tts-icon-btn" data-tts="prev" aria-label="上一句" title="上一句">' +
