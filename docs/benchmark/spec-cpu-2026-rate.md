@@ -264,6 +264,7 @@ ARM64 平台的分支预测准确率（Average）由高到低（`-O3`）：
 - Intel Xeon Platinum 8358P @ 3.4 GHz Sunny Cove（`-O3 -march=native`）: [4.16](./data-trixie/fp2026_rate1/Intel_Xeon_Platinum_8358P_O3-march=native_001.txt)
 - Kunpeng 920 @ 2.6 GHz TaiShan V110（`-O3 -march=native`）: [1.62](./data-trixie/fp2026_rate1/Kunpeng_920_O3-march=native_001.txt)
 - Kunpeng 920 HuaweiCloud kc2 @ 2.9 GHz（`-O3 -march=native`）: [3.69](./data-trixie/fp2026_rate1/Kunpeng_920_HuaweiCloud_kc2_O3-march=native_001.txt)
+- Phytium D3000 @ 2.5 GHz FTC862（`-O3 -march=native`）: [2.69](./data-trixie/fp2026_rate1/Phytium_D3000_O3-march=native_001.txt)
 - ThinkForce TF7140 @ 3.1 GHz Cortex-A77（`-O3 -march=native`）: [3.38](./data-trixie/fp2026_rate1/ThinkForce_TF7140_O3-march=native_001.txt)
 
 服务器平台：
