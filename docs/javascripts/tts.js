@@ -3,9 +3,11 @@
  *
  * 基于 chotu-tts-rs / chotu-tts-web@0.1.2（MITNC-1.0）
  * https://github.com/tyrchen/chotu-tts-rs
+ * 以及 anytts-zh（代码 Apache-2.0；BZNSYP 预训练权重仅限非商业科研）
+ * https://github.com/rgrluo/anytts-zh
  *
  * - 只在博客文章页（.md-content--post）注入入口，不影响首页、归档等列表页
- * - 点击后才按需加载语音引擎与模型（约 1.5 MB），文本不离开浏览器
+ * - 点击后才按需加载所选语音引擎与模型，文本不离开浏览器
  * - 样式、UI、内联 Worker、分句、预取、播放控制全部在本文件内
  */
 (function () {
@@ -16,7 +18,7 @@
 
   // 两条独立的加载路径：主路径走 jsDelivr + 作者的 GitHub Pages，
   // 备用路径走 esm.sh / unpkg / raw.githubusercontent / Hugging Face。
-  var ENGINE_CONFIGS = [
+  var CHOTU_CONFIGS = [
     {
       module: "https://cdn.jsdelivr.net/npm/chotu-tts-web@0.1.2/+esm",
       wasmJs: "https://cdn.jsdelivr.net/npm/chotu-tts-web@0.1.2/wasm/chotu_tts_core.js",
@@ -46,6 +48,55 @@
     { id: "bm_lewis", name: "Lewis", label: "Lewis · 英式男声", group: "English" }
   ];
 
+  var ANYTTS_VOICES = [
+    { id: "default", name: "中文女声", label: "默认 · 中文女声", group: "中文" }
+  ];
+
+  var ANYTTS_SEED = 1;
+  var ANYTTS_COMMIT = "16fd95be89c43e46c39c7f7bde03df9f520314bf";
+
+  function anyttsWasmUrls(file) {
+    return [
+      "https://cdn.jsdelivr.net/gh/rgrluo/anytts-zh@" + ANYTTS_COMMIT + "/docs/wasm/" + file,
+      "https://rgrluo.github.io/anytts-zh/wasm/" + file
+    ];
+  }
+
+  var ENGINES = [
+    {
+      id: "chotu",
+      label: "Chotu TTS · 中英",
+      name: "Chotu TTS",
+      size: "约 1.5 MB",
+      kind: "chotu",
+      voices: VOICES,
+      credit: "Powered by Chotu TTS, run in browser locally",
+      creditUrl: "https://github.com/tyrchen/chotu-tts-rs"
+    },
+    {
+      id: "anytts-tiny",
+      label: "AnyTTS tiny · 中文",
+      name: "AnyTTS-ZH tiny",
+      size: "约 0.35 MB",
+      kind: "anytts",
+      voices: ANYTTS_VOICES,
+      wasmUrls: anyttsWasmUrls("tiny_3bit.wasm"),
+      credit: "Powered by AnyTTS-ZH, run in browser locally",
+      creditUrl: "https://github.com/rgrluo/anytts-zh"
+    },
+    {
+      id: "anytts-s",
+      label: "AnyTTS s_q3 · 中文",
+      name: "AnyTTS-ZH s_q3",
+      size: "约 1.2 MB",
+      kind: "anytts",
+      voices: ANYTTS_VOICES,
+      wasmUrls: anyttsWasmUrls("s_q3.wasm"),
+      credit: "Powered by AnyTTS-ZH, run in browser locally",
+      creditUrl: "https://github.com/rgrluo/anytts-zh"
+    }
+  ];
+
   var RATES = [
     { value: 0.75, label: "0.75×" },
     { value: 1, label: "1×" },
@@ -54,10 +105,12 @@
     { value: 2, label: "2×" }
   ];
 
+  var DEFAULT_ENGINE = "chotu";
   var DEFAULT_VOICE = "zf_wenjing";
   var DEFAULT_RATE = 1;
   var CACHE_LIMIT = 10;
   var SENTENCE_GAP = 110;
+  var STORAGE_ENGINE = "jiege-blog-tts-engine";
   var STORAGE_VOICE = "jiege-blog-tts-voice";
   var STORAGE_RATE = "jiege-blog-tts-rate";
 
@@ -78,7 +131,7 @@
   var CSS = [
     ".tts-player button:focus-visible,.tts-player select:focus-visible{outline:2px solid var(--md-accent-fg-color,#448aff);outline-offset:2px;}",
     ".md-typeset .tts-speaking{background:rgba(68,138,255,.12);background:color-mix(in srgb,var(--md-accent-fg-color,#448aff) 14%,transparent);box-shadow:-3px 0 0 var(--md-accent-fg-color,#448aff);border-radius:4px;scroll-margin-top:90px;scroll-margin-bottom:160px;transition:background .2s ease,box-shadow .2s ease;}",
-    ".tts-player{position:fixed;z-index:100;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);box-sizing:border-box;width:min(760px,calc(100vw - 24px));display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;grid-template-areas:'info transport options close';align-items:center;column-gap:10px;padding:10px 12px;border-radius:14px;background:var(--md-default-bg-color,#fff);color:var(--md-default-fg-color,#222);border:1px solid var(--md-default-fg-color--lightest,rgba(127,127,127,.28));box-shadow:0 12px 34px rgba(0,0,0,.24);font-family:var(--md-text-font-family,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Noto Sans SC','PingFang SC',sans-serif);font-size:13px;line-height:1.35;color-scheme:light;}",
+    ".tts-player{position:fixed;z-index:100;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);box-sizing:border-box;width:min(880px,calc(100vw - 24px));display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;grid-template-areas:'info transport options close';align-items:center;column-gap:10px;padding:10px 12px;border-radius:14px;background:var(--md-default-bg-color,#fff);color:var(--md-default-fg-color,#222);border:1px solid var(--md-default-fg-color--lightest,rgba(127,127,127,.28));box-shadow:0 12px 34px rgba(0,0,0,.24);font-family:var(--md-text-font-family,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Noto Sans SC','PingFang SC',sans-serif);font-size:13px;line-height:1.35;color-scheme:light;}",
     "[data-md-color-scheme='slate'] .tts-player{color-scheme:dark;}",
     ".tts-player[hidden]{display:none !important;}",
     ".tts-info{grid-area:info;min-width:0;}",
@@ -100,16 +153,18 @@
     ".tts-close.tts-icon-btn{width:30px;height:30px;border-color:transparent;background:transparent;color:var(--md-default-fg-color--light,#666);}",
     ".tts-close.tts-icon-btn svg{width:16px;height:16px;}",
     ".tts-select{box-sizing:border-box;max-width:138px;padding:5px 6px;border-radius:8px;border:1px solid var(--md-default-fg-color--lightest,rgba(127,127,127,.28));background:var(--md-code-bg-color,rgba(127,127,127,.08));color:inherit;font:inherit;font-size:12px;line-height:1.3;cursor:pointer;}",
+    ".tts-select--engine{max-width:150px;}",
     ".tts-select--rate{max-width:64px;}",
     ".tts-select option,.tts-select optgroup{background:var(--md-default-bg-color,#fff);color:var(--md-default-fg-color,#222);}",
     "body.tts-player-open{padding-bottom:100px;}",
     "@media (max-width:680px){",
-    ".tts-player{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:'info close' 'transport options';row-gap:8px;padding:9px 10px;bottom:calc(10px + env(safe-area-inset-bottom,0px));}",
-    ".tts-options{justify-content:flex-end;}",
-    ".tts-select{max-width:136px;}",
-    ".tts-select--rate{max-width:58px;}",
+    ".tts-player{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:'info close' 'transport transport' 'options options';row-gap:8px;padding:9px 10px;bottom:calc(10px + env(safe-area-inset-bottom,0px));}",
+    ".tts-options{justify-content:flex-end;flex-wrap:wrap;gap:4px;}",
+    ".tts-select{max-width:134px;}",
+    ".tts-select--engine{max-width:140px;}",
+    ".tts-select--rate{max-width:56px;}",
     ".tts-icon-btn{width:32px;height:32px;}",
-    "body.tts-player-open{padding-bottom:150px;}",
+    "body.tts-player-open{padding-bottom:200px;}",
     "}",
     "@media (prefers-reduced-motion:reduce){.tts-speaking,.tts-progress>span,.tts-icon-btn{transition:none;}}"
   ].join("\n");
@@ -118,6 +173,7 @@
     article: null,
     title: "",
     sentences: [],
+    engine: DEFAULT_ENGINE,
     voice: DEFAULT_VOICE,
     rate: DEFAULT_RATE,
     index: 0,
@@ -152,26 +208,45 @@
     prev: null,
     next: null,
     close: null,
+    engine: null,
     voice: null,
-    rate: null
+    rate: null,
+    credit: null
   };
 
-  // ---------- 引擎（内联 module worker） ----------
+  // ---------- 引擎（各自独立的内联 Worker） ----------
 
-  var worker = null;
-  var workerUrl = "";
-  var enginePromise = null;
-  var initWaiter = null;
-  var engineReady = false;
+  var runtimes = {};
   var reqSeq = 0;
   var pending = new Map();
   var cache = new Map();
   var wakeLock = null;
   var wakeLockRequest = 0;
 
+  function getEngine(id) {
+    for (var i = 0; i < ENGINES.length; i++) {
+      if (ENGINES[i].id === id) return ENGINES[i];
+    }
+    return ENGINES[0];
+  }
+
+  function getRuntime(id) {
+    var rt = runtimes[id];
+    if (!rt) {
+      rt = { worker: null, url: "", promise: null, waiter: null, ready: false };
+      runtimes[id] = rt;
+    }
+    return rt;
+  }
+
+  function isEngineReady(id) {
+    var rt = runtimes[id];
+    return !!(rt && rt.worker && rt.ready);
+  }
+
   function buildWorkerSource() {
     return [
-      "const CONFIGS = " + JSON.stringify(ENGINE_CONFIGS) + ";",
+      "const CONFIGS = " + JSON.stringify(CHOTU_CONFIGS) + ";",
       "let ttsPromise = null;",
       "function withTimeout(promise, ms) {",
       "  return new Promise(function (resolve, reject) {",
@@ -239,6 +314,99 @@
     ].join("\n");
   }
 
+  function buildAnyWorkerSource(engine) {
+    return [
+      "const WASM_URLS = " + JSON.stringify(engine.wasmUrls) + ";",
+      "var runnerPromise = null;",
+      "async function fetchWasm() {",
+      "  var lastErr = null;",
+      "  for (var i = 0; i < WASM_URLS.length; i++) {",
+      "    try {",
+      "      var res = await fetch(WASM_URLS[i]);",
+      '      if (!res.ok) throw new Error("HTTP " + res.status);',
+      "      return new Uint8Array(await res.arrayBuffer());",
+      "    } catch (err) {",
+      "      lastErr = err;",
+      "    }",
+      "  }",
+      '  throw lastErr || new Error("无法加载 AnyTTS-ZH WASM");',
+      "}",
+      "function getRunner() {",
+      "  if (!runnerPromise) {",
+      "    runnerPromise = (async function () {",
+      "      var wasmBytes = await fetchWasm();",
+      "      var result = await WebAssembly.instantiate(wasmBytes, {",
+      "        env: { on_pcm: function (ptr, n) {",
+      "          if (chunkHandler && n > 0) chunkHandler(new Int16Array(mem.buffer, ptr, n));",
+      "        } }",
+      "      });",
+      "      var ex = result.instance.exports;",
+      "      var mem = ex.memory;",
+      "      var chunkHandler = null;",
+      "      ex.wasm_init();",
+      "      var encoder = new TextEncoder();",
+      "      function synthesize(text, seed) {",
+      "        var buf = new Uint8Array(mem.buffer, ex.wasm_text_buf(), ex.wasm_text_cap());",
+      "        var utf8 = encoder.encode(text);",
+      "        var len = Math.min(utf8.length, buf.length - 1);",
+      "        buf.set(utf8.subarray(0, len));",
+      "        buf[len] = 0;",
+      "        var parts = [];",
+      "        var total = 0;",
+      "        chunkHandler = function (view) {",
+      "          var copy = new Int16Array(view.length);",
+      "          copy.set(view);",
+      "          parts.push(copy);",
+      "          total += copy.length;",
+      "        };",
+      "        try {",
+      "          ex.wasm_say(seed >>> 0);",
+      "        } finally {",
+      "          chunkHandler = null;",
+      "        }",
+      "        var out = new Float32Array(total);",
+      "        var off = 0;",
+      "        for (var p = 0; p < parts.length; p++) {",
+      "          var part = parts[p];",
+      "          for (var k = 0; k < part.length; k++) out[off + k] = part[k] / 32768;",
+      "          off += part.length;",
+      "        }",
+      "        return out;",
+      "      }",
+      "      return { synthesize: synthesize };",
+      "    })().catch(function (err) { runnerPromise = null; throw err; });",
+      "  }",
+      "  return runnerPromise;",
+      "}",
+      "var chain = Promise.resolve();",
+      "self.onmessage = function (event) {",
+      "  var msg = event.data || {};",
+      '  if (msg.type === "init") {',
+      "    chain = chain.then(async function () {",
+      "      try {",
+      "        await getRunner();",
+      '        self.postMessage({ type: "ready" });',
+      "      } catch (err) {",
+      '        self.postMessage({ type: "initError", message: String(err && err.message || err) });',
+      "      }",
+      "    });",
+      "    return;",
+      "  }",
+      '  if (msg.type === "synth") {',
+      "    chain = chain.then(async function () {",
+      "      try {",
+      "        var runner = await getRunner();",
+      "        var pcm = runner.synthesize(msg.text, " + ANYTTS_SEED + ");",
+      '        self.postMessage({ type: "pcm", id: msg.id, pcm: pcm }, [pcm.buffer]);',
+      "      } catch (err) {",
+      '        self.postMessage({ type: "synthError", id: msg.id, message: String(err && err.message || err) });',
+      "      }",
+      "    });",
+      "  }",
+      "};"
+    ].join("\n");
+  }
+
   function friendlyEngineError(raw) {
     var message = String(raw || "");
     if (/failed to fetch|networkerror|load failed|network/i.test(message)) {
@@ -258,13 +426,14 @@
     return "语音合成失败，请重试";
   }
 
-  function resetWorker(error) {
-    var oldWorker = worker;
-    worker = null;
-    engineReady = false;
-    enginePromise = null;
-    var waiter = initWaiter;
-    initWaiter = null;
+  function resetEngine(engineId, error) {
+    var rt = getRuntime(engineId);
+    var oldWorker = rt.worker;
+    rt.worker = null;
+    rt.ready = false;
+    rt.promise = null;
+    var waiter = rt.waiter;
+    rt.waiter = null;
     if (oldWorker) {
       try {
         oldWorker.terminate();
@@ -273,26 +442,30 @@
       }
     }
     if (waiter) waiter.reject(error || new Error("语音引擎不可用"));
-    var all = Array.from(pending.values());
-    pending.clear();
-    for (var i = 0; i < all.length; i++) {
+    var ids = [];
+    pending.forEach(function (value, id) {
+      if (value.engine === engineId) ids.push(id);
+    });
+    for (var i = 0; i < ids.length; i++) {
+      var item = pending.get(ids[i]);
+      pending.delete(ids[i]);
       try {
-        all[i].reject(error || new Error("语音引擎连接中断"));
+        item.reject(error || new Error("语音引擎连接中断"));
       } catch (e) {
         // ignore
       }
     }
   }
 
-  function handleWorkerMessage(event) {
+  function handleEngineMessage(engineId, rt, event) {
     var msg = event.data || {};
     if (msg.type === "ready") {
-      if (initWaiter) initWaiter.resolve();
+      if (rt.waiter) rt.waiter.resolve();
       return;
     }
     if (msg.type === "initError") {
       console.warn("[blog-tts] engine init failed:", msg.message);
-      resetWorker(new Error(friendlyEngineError(msg.message)));
+      resetEngine(engineId, new Error(friendlyEngineError(msg.message)));
       return;
     }
     if (msg.type === "pcm") {
@@ -313,79 +486,86 @@
     }
   }
 
-  function ensureEngine() {
-    if (worker && engineReady) return Promise.resolve();
-    if (enginePromise) return enginePromise;
-    enginePromise = new Promise(function (resolve, reject) {
+  function ensureEngine(engineId) {
+    var engine = getEngine(engineId);
+    var rt = getRuntime(engineId);
+    if (rt.worker && rt.ready) return Promise.resolve();
+    if (rt.promise) return rt.promise;
+    var promise = new Promise(function (resolve, reject) {
       var w;
       try {
-        if (!workerUrl) {
-          workerUrl = URL.createObjectURL(
-            new Blob([buildWorkerSource()], { type: "text/javascript" })
-          );
+        if (!rt.url) {
+          var source = engine.kind === "anytts" ? buildAnyWorkerSource(engine) : buildWorkerSource();
+          rt.url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
         }
-        w = new Worker(workerUrl, { type: "module" });
+        if (engine.kind === "anytts") w = new Worker(rt.url);
+        else w = new Worker(rt.url, { type: "module" });
       } catch (err) {
-        enginePromise = null;
         reject(new Error("当前浏览器无法启动语音引擎"));
         return;
       }
-      worker = w;
-      initWaiter = {
+      rt.worker = w;
+      rt.waiter = {
         resolve: function () {
-          if (worker !== w) return;
-          initWaiter = null;
-          engineReady = true;
+          if (rt.worker !== w) return;
+          rt.waiter = null;
+          rt.ready = true;
           resolve();
         },
         reject: reject
       };
       w.addEventListener("message", function (event) {
-        if (worker !== w) return;
-        handleWorkerMessage(event);
+        if (rt.worker !== w) return;
+        handleEngineMessage(engineId, rt, event);
       });
       w.addEventListener("error", function () {
-        if (worker !== w) return;
-        var err = engineReady
+        if (rt.worker !== w) return;
+        var err = rt.ready
           ? new Error("语音引擎运行出错，请重试")
           : new Error("语音引擎脚本加载失败，请检查网络");
-        resetWorker(err);
+        resetEngine(engineId, err);
       });
       w.addEventListener("messageerror", function () {
-        if (worker !== w) return;
-        resetWorker(new Error("语音引擎通信失败，请重试"));
+        if (rt.worker !== w) return;
+        resetEngine(engineId, new Error("语音引擎通信失败，请重试"));
       });
       w.postMessage({ type: "init" });
     });
-    return enginePromise;
+    rt.promise = promise;
+    promise.catch(function () {
+      if (rt.promise === promise) rt.promise = null;
+    });
+    return promise;
   }
 
-  function requestSynth(text, voice) {
-    return ensureEngine().then(function () {
+  function requestSynth(text, voice, engineId) {
+    return ensureEngine(engineId).then(function () {
       return new Promise(function (resolve, reject) {
-        if (!worker) {
+        var rt = getRuntime(engineId);
+        if (!rt.worker) {
           reject(new Error("语音引擎不可用"));
           return;
         }
         var id = ++reqSeq;
-        pending.set(id, { resolve: resolve, reject: reject });
-        worker.postMessage({ type: "synth", id: id, text: text, voice: voice });
+        pending.set(id, { resolve: resolve, reject: reject, engine: engineId });
+        rt.worker.postMessage({ type: "synth", id: id, text: text, voice: voice });
       });
     });
   }
 
   function getPcm(index) {
     if (index < 0 || index >= state.sentences.length) return Promise.resolve(null);
+    var engineId = state.engine;
     var voice = state.voice;
     var text = state.sentences[index].text;
-    var key = voice + "\u0000" + text;
+    var key = engineId + "\u0000" + voice + "\u0000" + text;
     var cached = cache.get(key);
     if (cached) {
       cache.delete(key);
       cache.set(key, cached);
       return cached;
     }
-    var promise = requestSynth(text, voice);
+    var promise = requestSynth(text, voice, engineId);
     cache.set(key, promise);
     while (cache.size > CACHE_LIMIT) {
       var oldest = cache.keys().next().value;
@@ -595,14 +775,14 @@
 
   async function pump(session) {
     try {
-      if (!engineReady) {
+      var engineId = state.engine;
+      if (!isEngineReady(engineId)) {
         state.phase = "loading";
         state.error = "";
         updateUI();
       }
-      await ensureEngine();
+      await ensureEngine(engineId);
       if (state.session !== session) return;
-      engineReady = true;
 
       while (state.session === session && !state.finished && state.index < state.sentences.length) {
         var idx = state.index;
@@ -666,7 +846,7 @@
     clearGap();
     state.paused = false;
     state.error = "";
-    state.phase = engineReady ? "synth" : "loading";
+    state.phase = isEngineReady(state.engine) ? "synth" : "loading";
     state.session += 1;
     var session = state.session;
     ensureAudioContext();
@@ -764,14 +944,18 @@
     startFrom(state.index + 1);
   }
 
+  function currentEngine() {
+    return getEngine(state.engine);
+  }
+
   function setVoice(value) {
-    if (!VOICES.some(function (v) { return v.id === value; })) return;
+    if (!currentEngine().voices.some(function (v) { return v.id === value; })) return;
     if (state.voice === value) return;
     var wasActive = state.active;
     var wasFinished = state.finished;
     var wasPaused = state.paused;
     state.voice = value;
-    writeStorage(STORAGE_VOICE, value);
+    if (state.engine === "chotu") writeStorage(STORAGE_VOICE, value);
     cache.clear();
     updateUI();
     updateMediaSession();
@@ -779,6 +963,45 @@
       if (wasPaused) {
         state.offset = 0;
         state.paused = true;
+        state.phase = "paused";
+        state.error = "";
+        updateUI();
+      } else {
+        state.offset = 0;
+        state.paused = false;
+        stopSource();
+        clearGap();
+        beginPump();
+      }
+    }
+  }
+
+  function setEngine(value) {
+    var engine = getEngine(value);
+    if (engine.id !== value) return;
+    if (state.engine === value) return;
+    var wasActive = state.active;
+    var wasFinished = state.finished;
+    var wasPaused = state.paused;
+    state.engine = value;
+    writeStorage(STORAGE_ENGINE, value);
+    if (value === "chotu") {
+      state.voice = readStorage(STORAGE_VOICE, DEFAULT_VOICE, function (v) {
+        return VOICES.some(function (item) { return item.id === v; });
+      });
+    } else {
+      state.voice = "default";
+    }
+    cache.clear();
+    populateVoiceSelect(engine);
+    updateUI();
+    updateMediaSession();
+    if (wasActive && !wasFinished) {
+      if (wasPaused) {
+        state.offset = 0;
+        state.paused = true;
+        state.phase = "paused";
+        state.error = "";
         updateUI();
       } else {
         state.offset = 0;
@@ -811,8 +1034,9 @@
   // ---------- MediaSession / 持久化 ----------
 
   function voiceName(id) {
-    for (var i = 0; i < VOICES.length; i++) {
-      if (VOICES[i].id === id) return VOICES[i].name;
+    var voices = currentEngine().voices;
+    for (var i = 0; i < voices.length; i++) {
+      if (voices[i].id === id) return voices[i].name;
     }
     return id;
   }
@@ -829,7 +1053,7 @@
       if (typeof MediaMetadata !== "undefined") {
         navigator.mediaSession.metadata = new MediaMetadata({
           title: state.title || document.title,
-          artist: "Chotu-TTS 本地朗读",
+          artist: currentEngine().name + " 本地朗读",
           album: voiceName(state.voice) + " · 第 " + current + " / " + total + " 句"
         });
       }
@@ -905,7 +1129,7 @@
     var current = Math.min(state.index + 1, total);
     switch (state.phase) {
       case "loading":
-        return "正在加载语音引擎（约 1.5 MB）…";
+        return "正在加载 " + currentEngine().name + "（" + currentEngine().size + "）…";
       case "synth":
         return "正在准备第 " + current + " / " + total + " 句…";
       case "playing":
@@ -967,8 +1191,41 @@
     if (ui.next) {
       ui.next.disabled = !state.active || state.finished || state.index >= total - 1;
     }
-    if (ui.voice && ui.voice.value !== state.voice) ui.voice.value = state.voice;
+    var engine = currentEngine();
+    if (ui.engine && ui.engine.value !== state.engine) ui.engine.value = state.engine;
+    if (ui.credit) {
+      if (ui.credit.textContent !== engine.credit) ui.credit.textContent = engine.credit;
+      if (ui.credit.href !== engine.creditUrl) ui.credit.href = engine.creditUrl;
+    }
+    if (ui.voice) {
+      if (ui.voice.value !== state.voice) ui.voice.value = state.voice;
+      var hideVoice = engine.voices.length <= 1;
+      if (ui.voice.hidden !== hideVoice) ui.voice.hidden = hideVoice;
+      if (ui.voice.disabled !== hideVoice) ui.voice.disabled = hideVoice;
+    }
     if (ui.rate && Number(ui.rate.value) !== state.rate) ui.rate.value = String(state.rate);
+  }
+
+  function populateVoiceSelect(engine) {
+    if (!ui.voice) return;
+    ui.voice.innerHTML = "";
+    var groups = {};
+    engine.voices.forEach(function (voice) {
+      var group = groups[voice.group];
+      if (!group) {
+        group = document.createElement("optgroup");
+        group.label = voice.group;
+        groups[voice.group] = group;
+        ui.voice.appendChild(group);
+      }
+      var option = document.createElement("option");
+      option.value = voice.id;
+      option.textContent = voice.label;
+      group.appendChild(option);
+    });
+    ui.voice.value = state.voice;
+    ui.voice.hidden = engine.voices.length <= 1;
+    ui.voice.disabled = engine.voices.length <= 1;
   }
 
   function buildUI(article) {
@@ -998,7 +1255,7 @@
       '<div class="tts-title"></div>' +
       '<div class="tts-status" aria-live="polite"></div>' +
       '<div class="tts-progress" role="progressbar" aria-label="朗读进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>' +
-      '<a class="tts-credit" href="https://github.com/tyrchen/chotu-tts-rs" target="_blank" rel="noopener noreferrer">Powered by Chotu TTS, run in browser locally</a>' +
+      '<a class="tts-credit" href="https://github.com/tyrchen/chotu-tts-rs" target="_blank" rel="noopener noreferrer"></a>' +
       "</div>" +
       '<div class="tts-transport">' +
       '<button type="button" class="tts-icon-btn" data-tts="prev" aria-label="上一句" title="上一句">' +
@@ -1012,6 +1269,7 @@
       "</button>" +
       "</div>" +
       '<div class="tts-options">' +
+      '<select class="tts-select tts-select--engine" data-tts="engine" aria-label="朗读引擎" title="朗读引擎"></select>' +
       '<select class="tts-select" data-tts="voice" aria-label="朗读音色" title="朗读音色"></select>' +
       '<select class="tts-select tts-select--rate" data-tts="rate" aria-label="朗读语速" title="朗读语速"></select>' +
       "</div>" +
@@ -1031,22 +1289,16 @@
     ui.prev = player.querySelector('[data-tts="prev"]');
     ui.next = player.querySelector('[data-tts="next"]');
     ui.close = player.querySelector('[data-tts="close"]');
+    ui.engine = player.querySelector('[data-tts="engine"]');
     ui.voice = player.querySelector('[data-tts="voice"]');
     ui.rate = player.querySelector('[data-tts="rate"]');
+    ui.credit = player.querySelector(".tts-credit");
 
-    var groups = {};
-    VOICES.forEach(function (voice) {
-      var group = groups[voice.group];
-      if (!group) {
-        group = document.createElement("optgroup");
-        group.label = voice.group;
-        groups[voice.group] = group;
-        ui.voice.appendChild(group);
-      }
+    ENGINES.forEach(function (engine) {
       var option = document.createElement("option");
-      option.value = voice.id;
-      option.textContent = voice.label;
-      group.appendChild(option);
+      option.value = engine.id;
+      option.textContent = engine.label;
+      ui.engine.appendChild(option);
     });
     RATES.forEach(function (rate) {
       var option = document.createElement("option");
@@ -1054,7 +1306,8 @@
       option.textContent = rate.label;
       ui.rate.appendChild(option);
     });
-    ui.voice.value = state.voice;
+    ui.engine.value = state.engine;
+    populateVoiceSelect(currentEngine());
     ui.rate.value = String(state.rate);
 
     ui.entryBtn.addEventListener("click", function () {
@@ -1066,6 +1319,9 @@
     ui.prev.addEventListener("click", prevSentence);
     ui.next.addEventListener("click", nextSentence);
     ui.close.addEventListener("click", closePlayer);
+    ui.engine.addEventListener("change", function (event) {
+      setEngine(event.target.value);
+    });
     ui.voice.addEventListener("change", function (event) {
       setVoice(event.target.value);
     });
@@ -1131,7 +1387,7 @@
     ".md-typeset__table",
     ".footnote",
     ".footnote-backref",
-    ".tts-entry",
+    ".tts-entry__btn",
     ".tts-player",
     "[hidden]",
     "[aria-hidden='true']"
@@ -1276,9 +1532,16 @@
     state.article = article;
     state.title = extracted.title;
     state.sentences = extracted.sentences;
-    state.voice = readStorage(STORAGE_VOICE, DEFAULT_VOICE, function (value) {
-      return VOICES.some(function (v) { return v.id === value; });
+    state.engine = readStorage(STORAGE_ENGINE, DEFAULT_ENGINE, function (value) {
+      return ENGINES.some(function (engine) { return engine.id === value; });
     });
+    if (state.engine === "chotu") {
+      state.voice = readStorage(STORAGE_VOICE, DEFAULT_VOICE, function (value) {
+        return VOICES.some(function (v) { return v.id === value; });
+      });
+    } else {
+      state.voice = "default";
+    }
     var savedRate = readStorage(STORAGE_RATE, String(DEFAULT_RATE), function (value) {
       return RATES.some(function (r) { return String(r.value) === value; });
     });
